@@ -1,6 +1,7 @@
 // Settings UI: the same files and validation as the CLI /config menu. Key values are never shown.
 import { api } from './api.js';
 import { $, clear, confirmBox, h, toast } from './dom.js';
+import { limitSave, roleFieldSave } from './settings-logic.js';
 import { store } from './store.js';
 
 let scope = 'global';
@@ -28,7 +29,8 @@ async function load() {
 
 function numberRow(label, key, value, lo, hi, factory = false) {
   const input = h('input', { type: 'number', min: lo, max: hi, value: value ?? '', style: 'width:120px',
-    onchange: () => save(factory ? `factory.${key}` : key, Number(input.value), 'Saved') });
+    title: 'Empty the field to go back to the default', placeholder: 'default',
+    onchange: () => { const req = limitSave(key, input.value, factory); if (!req) { toast('Enter a number', 'error'); return; } save(req.key, req.value, req.message); } });
   return [h('label', { text: label }), input];
 }
 
@@ -53,7 +55,7 @@ function permissionsCard() {
 function modelCard() {
   const globalOnly = scope === 'workspace';
   const model = h('input', { type: 'text', value: data.settings.model || '', disabled: globalOnly, placeholder: 'e.g. gpt-4o or openai/my-model',
-    title: globalOnly ? 'Model and endpoint can only be saved globally' : '', onchange: () => save('model', model.value.trim(), 'Model saved') });
+    title: globalOnly ? 'Model and endpoint can only be saved globally' : '', onchange: () => save('model', model.value.trim() || null, model.value.trim() ? 'Model saved' : 'Model cleared') });
   const base = h('input', { type: 'text', value: data.settings.api_base || '', disabled: globalOnly, placeholder: 'localhost:8000/v1 (OpenAI-compatible)',
     onchange: () => save('api_base', base.value.trim() || null, 'Endpoint saved') });
   const key = h('input', { type: 'password', autocomplete: 'off', placeholder: data.key_set ? 'a key is stored (hidden)' : 'paste an API key', disabled: globalOnly, id: 'api-key' });
@@ -80,9 +82,9 @@ function factoryCard() {
   const roleRows = ROLES.map((r) => {
     const v = data.roles[r];
     const field = (key, placeholder, disabled) => h('input', { type: 'text', value: v[key] || '', placeholder, disabled, style: 'width:100%',
-      onchange: (e) => { if (e.target.value.trim()) save(`factory.roles.${r}.${key}`, e.target.value.trim(), `${r} ${key} saved`); } });
+      onchange: (e) => { const req = roleFieldSave(r, key, e.target.value); if (req) save(req.key, req.value, req.message); } });
     const steps = h('input', { type: 'number', min: 1, max: 200, value: v.max_steps ?? '', placeholder: String(v.default_max_steps), style: 'width:70px',
-      onchange: (e) => { if (e.target.value) save(`factory.roles.${r}.max_steps`, Number(e.target.value), `${r} step limit saved`); } });
+      onchange: (e) => { const req = roleFieldSave(r, 'max_steps', e.target.value); if (!req) { toast('Enter a number', 'error'); return; } save(req.key, req.value, req.message); } });
     const g = scope === 'workspace';
     return h('tr', {}, h('td', { text: r }), h('td', {}, field('model', v.effective_model || 'default model', g)), h('td', {}, field('api_base', 'default endpoint', g)),
       h('td', {}, field('api_key_env', 'ENV_VAR_NAME', g)), h('td', {}, steps));
@@ -94,7 +96,7 @@ function factoryCard() {
       h('label', { text: 'Ask for approval after' }), h('div', {}, cps)),
     h('h3', { text: 'Per-role models' }),
     h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['role', 'model', 'API base', 'key env var', 'steps'].map((t) => h('th', { text: t })))), h('tbody', {}, roleRows)),
-    h('div', { class: 'muted', text: 'Empty fields use the default model. The key env var holds only the variable name; the key itself stays in your environment. Models and endpoints are saved globally.' }));
+    h('div', { class: 'muted', text: 'Empty a field to clear it: the role then uses the default model, endpoint and step limit. The key env var holds only the variable name; the key itself stays in your environment. Models and endpoints are saved globally.' }));
 }
 
 function render() {

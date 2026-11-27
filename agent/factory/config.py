@@ -295,6 +295,18 @@ def role_settings(base: Settings, spec: ModelSpec) -> Settings:
     return replace(base, max_steps=spec.max_steps, model=spec.model or base.model, api_base=spec.api_base)
 
 
+def _remove_path(root: dict, parts: list[str]) -> None:
+    """Delete a dotted key and any dict left empty above it, so the value falls back to the default."""
+    chain = [root]
+    for part in parts[:-1]:
+        nxt = chain[-1].get(part)
+        if not isinstance(nxt, dict):
+            return
+        chain.append(nxt)
+    chain[-1].pop(parts[-1], None)
+    for depth in range(len(chain) - 1, 0, -1):
+        if not chain[depth]:
+            chain[depth - 1].pop(parts[depth - 1], None)
 def save_factory_setting(scope: str, key_path: str, value: Any, workspace: Path | None) -> None:
     """Save one factory key (dot path) in the global `factory` object or the workspace factory.json."""
     if scope not in ("global", "workspace"):
@@ -318,6 +330,12 @@ def save_factory_setting(scope: str, key_path: str, value: Any, workspace: Path 
         data = data or {}
         target = data.setdefault("factory", {})
     parts = key_path.split(".")
+    if value is base_config.UNSET:
+        _remove_path(data if scope == "workspace" else data.get("factory", {}), parts)
+        if scope == "global" and not data.get("factory"):
+            data.pop("factory", None)
+        base_config._atomic_write(path, json.dumps(data, indent=2) + "\n")
+        return
     for part in parts[:-1]:
         target = target.setdefault(part, {})
     target[parts[-1]] = value
