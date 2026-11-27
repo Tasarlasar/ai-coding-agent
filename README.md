@@ -57,6 +57,18 @@ Security: the server binds `127.0.0.1` only (no option to change it), requires a
 ![Editor](docs/images/ide-editor.png)
 ![Factory](docs/images/ide-factory.png)
 
+### Factory and IDE configuration
+Factory settings live under a `factory` key in the global `config.json`: `concurrency` (default 3), `debug_max_rounds` (default 5), `checkpoints` (default after requirements and design), `stages`, and `roles`. Each role can set `model`, `api_base`, `api_key_env` (the name of an environment variable, never the key itself) and `max_steps`; unset roles use the global model.
+```json
+{"factory": {"concurrency": 3, "debug_max_rounds": 5,
+  "roles": {"Developer": {"model": "openai/model-a", "api_base": "http://localhost:8000/v1", "api_key_env": "DEV_KEY"},
+            "Tester": {"model": "openai/model-b"}}}}
+```
+A workspace `.agent/factory.json` can only tune concurrency, correction and revision limits, debug rounds, turn checkpoints on, and role step limits. It cannot change models, endpoints, stages, the test command or switch checkpoints off, so a cloned repository cannot redirect keys or loosen scopes. The IDE settings page edits the same files (global or workspace scope) and shows keys as set or unset only.
+### Factory and IDE security
+- Role path scopes are enforced in code: Analyst and Architect write only inside `.factory/`, the Tester only `tests/` (and its index), the Writer only `docs/` and the README, Developers only the files their task owns. Out-of-scope writes are refused before the permission prompt, and a shell command that changes files outside the scope fails the stage.
+- Tasks that own the same file never run together, and concurrent git commits share one lock.
+- The IDE binds `127.0.0.1`, needs the per-launch token, checks `Host`/`Origin`, sends a CSP, and uses the same path safety and permission gate as the CLI. Details: `docs/security.md` and `docs/ide-design.md`.
 ## Install
 
 Requires Python 3.10 or newer.
@@ -180,7 +192,7 @@ docs/               design-decisions.md, security.md, factory-design.md
 .venv/bin/python scripts/e2e_check.py
 ```
 
-Both run offline and need no API key. CI runs them on Python 3.10 to 3.13.
+Both run offline and need no API key (402 tests pass, 1 is skipped when the host has no non-loopback address; the e2e script has 34 checks). CI runs them on Python 3.10 to 3.13. `python scripts/ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency) and regenerates `docs/images/`.
 
 Manual smoke checks that need a terminal (and, for the last item, a real model):
 
