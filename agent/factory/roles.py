@@ -95,6 +95,6 @@ Notes. The Verdict section contains one line 'verdict: approve' or 'verdict: rev
 list each task to redo on its own line in Notes as 'TASK-n: what to fix'. Approve unless something is
 wrong, missing or contradicts the requirements.""",
               READ_TOOLS + ("write_file",),
-              lambda c: _run(c, f"reviews/{c.stage}.md"), 8))
+              lambda c: _run(c, f"reviews/{c.stage}.md"), 12))
 
 ROLE_NAMES = tuple(ROLES)
