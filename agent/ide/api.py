@@ -3,12 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from agent.ide import runs
+from agent.ide import activity, runs
 from agent.ide.changes import ChangeStore
+from agent.ide.chat import ChatSession, PermissionBroker
+from agent.ide.factory_bridge import FactoryService
+from agent.ide.hub import WsHub
+from agent.ide.settings_api import SettingsService
 from agent.ide.files import FileError, FileService
 from agent.ide.security import read_json, MAX_FILE_BODY
 from agent.ide.watcher import Watcher
@@ -35,13 +40,53 @@ class Services:
         self.files = FileService(cfg.workspace, cfg.max_open_bytes, cfg.max_save_bytes)
         self.changes = ChangeStore(self.files)
         self.watcher = Watcher(cfg.workspace)
+        self.settings = SettingsService(cfg.workspace, cfg.overrides)
+        self.session_allow: set[str] = set()
+        self.activity = threading.Lock()  # held while a chat task or factory run is active
+        self.last_usage: dict = {}
+        self.hub = WsHub(self)
+        self.broker = PermissionBroker(lambda t, d: self.hub.publish_ide(t, **d), cfg.permission_timeout_s)
+        self.chat = ChatSession(self)
+        self.factory = FactoryService(self)
+        self.files.on_user_change = self.factory.note_user_change
+        self.changes.on_change = self._change_recorded
+        self.terminal = None  # set by the terminal module (B4)
+
+    def _change_recorded(self, rec) -> None:
+        self.hub.publish_ide("change_recorded", id=rec.id, path=rec.path, role=rec.role)
+        self.hub.publish_ide("fs_changed", paths=[rec.path])
+
+    def terminal_active(self) -> bool:
+        """True if an IDE terminal is or was open during the current factory run."""
+        return bool(self.terminal and self.terminal.opened_during_run())
+
+    def terminals_close_all(self) -> None:
+        """Close every terminal session (disconnect grace expired, shutdown)."""
+        if self.terminal is not None:
+            self.terminal.close_all()
+
+    def usage(self) -> dict:
+        """Context tokens against the budget, and tokens of the current factory run."""
+        snap = self.factory.snapshot()
+        metrics = (snap or {}).get("metrics") or {}
+        out = {"context_tokens": None, "context_budget": None, "run_tokens": metrics.get("tokens")}
+        out.update(self.last_usage)
+        return out
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         """Called once the server is listening."""
         self.loop = loop
+        self.hub.start()
 
     async def close(self) -> None:
         """Stop background work before the server closes."""
+        self.broker.deny_all()
+        self.chat.stop()
+        self.terminals_close_all()
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self.factory.close)
+        await loop.run_in_executor(None, self.chat.join)
+        await self.hub.close()
 
 
 def _guard(fn):
@@ -139,7 +184,47 @@ def register(app: web.Application, server: "IdeServer") -> None:
     async def artifact_get(request: web.Request) -> web.Response:
         return web.json_response(runs.read_artifact(ws, request.match_info["id"], request.query.get("name")))
 
+    @_guard
+    async def settings_get(request: web.Request) -> web.Response:
+        return web.json_response(svc.settings.view())
+
+    @_guard
+    async def settings_put(request: web.Request) -> web.Response:
+        body = await read_json(request)
+        svc.settings.save(body.get("scope"), body.get("key"), body.get("value"))
+        return web.json_response({"ok": True, "settings": svc.settings.view()})
+
+    @_guard
+    async def settings_key(request: web.Request) -> web.Response:
+        body = await read_json(request)  # the body is never logged
+        svc.settings.save_api_key(body.get("key"))
+        return web.json_response({"key_set": True})
+
+    @_guard
+    async def settings_honor(request: web.Request) -> web.Response:
+        body = await read_json(request)
+        svc.settings.set_honor_loosening(body.get("honor"))
+        return web.json_response({"ok": True})
+
+    @_guard
+    async def usage(request: web.Request) -> web.Response:
+        return web.json_response(svc.usage())
+
+    @_guard
+    async def activity_get(request: web.Request) -> web.Response:
+        q = request.query
+        limit = _int(q.get("limit"), 200, 1, 500)
+        entries = activity.read_changes_filtered(ws, q.get("role") or None, q.get("run") or None, limit)
+        return web.json_response({"entries": entries, "runs": runs.list_runs(ws)})
+
     app.router.add_get("/", index)
+    app.router.add_get("/ws", svc.hub.handler)
+    app.router.add_get("/api/settings", settings_get)
+    app.router.add_put("/api/settings", settings_put)
+    app.router.add_post("/api/settings/api_key", settings_key)
+    app.router.add_post("/api/settings/honor_loosening", settings_honor)
+    app.router.add_get("/api/usage", usage)
+    app.router.add_get("/api/activity", activity_get)
     app.router.add_get("/api/tree", tree)
     app.router.add_get("/api/file", file_get)
     app.router.add_put("/api/file", file_put)

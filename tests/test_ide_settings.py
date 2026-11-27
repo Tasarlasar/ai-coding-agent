@@ -1,0 +1,82 @@
+import json
+import os
+import stat
+
+from agent import config
+from tests.ide_helpers import run, running
+
+
+def test_settings_view_has_no_key_value_and_key_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_API_KEY", "env-secret-value-1234")
+
+    async def go():
+        async with running(tmp_path) as (server, s, base):
+            h = {"Origin": base}
+            async with s.get(base + "/api/settings") as r:
+                text = await r.text()
+                body = json.loads(text)
+            assert body["key_set"] is True and "env-secret-value-1234" not in text
+            assert body["settings"]["permissions"]["write"] == "ask" and set(body["roles"]) >= {"Analyst", "Reviewer"}
+            secret = "sk-test-0123456789abcdef"
+            async with s.post(base + "/api/settings/api_key", json={"key": secret}, headers=h) as r:
+                assert r.status == 200 and secret not in await r.text()
+            async with s.get(base + "/api/settings") as r:
+                assert secret not in await r.text()
+            path = config.credentials_path()
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+            monkeypatch.delenv("AGENT_API_KEY")
+            assert config.resolve_api_key(os.environ) == secret
+            async with s.post(base + "/api/settings/api_key", json={"key": "  "}, headers=h) as r:
+                assert r.status == 400
+    run(go())
+
+
+def test_settings_save_scopes_and_validation(tmp_path):
+    async def go():
+        async with running(tmp_path) as (server, s, base):
+            h = {"Origin": base}
+            async def put(scope, key, value):
+                async with s.put(base + "/api/settings", json={"scope": scope, "key": key, "value": value}, headers=h) as r:
+                    return r.status, await r.json()
+            assert (await put("global", "model", "gpt-test"))[0] == 200
+            assert config.load_settings(None).settings.model == "gpt-test"
+            for key in ("model", "api_base", "api_key"):
+                status, body = await put("workspace", key, "x")
+                assert (status, body["error"]) == (403, "global_only"), key
+            assert not (server.config.workspace.root / ".agent" / "config.json").exists()
+            assert (await put("workspace", "permissions.shell", "deny"))[0] == 200
+            assert config.load_settings(server.config.workspace.root).settings.permissions["shell"] == "deny"
+            assert (await put("workspace", "permissions.shell", None))[0] == 200
+            assert (await put("global", "permissions.write", "maybe"))[0] == 400
+            assert (await put("global", "max_steps", 0))[0] == 400
+            assert (await put("bogus", "max_steps", 5))[0] == 400
+            # factory keys
+            assert (await put("global", "factory.concurrency", 4))[0] == 200
+            assert (await put("global", "factory.roles.Developer.model", "dev-model"))[0] == 200
+            assert (await put("workspace", "factory.roles.Developer.model", "x"))[0] == 403
+            assert (await put("global", "factory.debug_max_rounds", 99))[0] == 400
+            async with s.get(base + "/api/settings") as r:
+                body = await r.json()
+            assert body["factory"]["concurrency"] == 4 and body["roles"]["Developer"]["effective_model"] == "dev-model"
+            assert body["factory"]["debug_max_rounds"] == 5
+    run(go())
+
+
+def test_workspace_loosening_is_ignored_until_honored(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".agent").mkdir(parents=True)
+    (ws / ".agent" / "config.json").write_text(json.dumps({"permissions": {"write": "allow"}}))
+
+    async def go():
+        async with running(tmp_path) as (server, s, base):
+            async with s.get(base + "/api/settings") as r:
+                body = await r.json()
+            assert body["settings"]["permissions"]["write"] == "ask" and body["loosened"] == {"write": "ask"}
+            assert any("write=allow" in w for w in body["warnings"])
+            async with s.post(base + "/api/settings/honor_loosening", json={"honor": True}, headers={"Origin": base}) as r:
+                assert r.status == 200
+            async with s.get(base + "/api/settings") as r:
+                assert (await r.json())["settings"]["permissions"]["write"] == "allow"
+            async with s.post(base + "/api/settings/honor_loosening", json={"honor": "yes"}, headers={"Origin": base}) as r:
+                assert r.status == 400
+    run(go())

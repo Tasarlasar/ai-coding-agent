@@ -36,9 +36,11 @@ class IdeServer:
     """Owns the aiohttp runner and the per-server services (files, chat, factory, terminal...)."""
 
     def __init__(self, config: IdeConfig, provider_factory: Callable | None = None,
-                 clock: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], float] | None = None,
+                 chat_provider_factory: Callable | None = None) -> None:
         self.config = config
-        self.provider_factory = provider_factory
+        self.provider_factory = provider_factory  # factory runs: AgentCall -> Provider
+        self.chat_provider_factory = chat_provider_factory  # chat: (settings, api_key) -> Provider
         self.port = 0
         self.auth = AuthState(config.token, config.session_secret, clock or time.monotonic)
         self._runner: web.AppRunner | None = None
