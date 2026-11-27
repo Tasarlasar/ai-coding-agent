@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from typing import Any
+from typing import Any, Callable
 
 from agent.factory.metrics import RunSummary, parse_pytest_summary
 from agent.factory.testrun import TestRun
@@ -23,6 +23,14 @@ class MetricsRecorder:
         self.debug_outcome = "not_run"
         self.test: TestRun | None = None
         self.models: dict[str, str] = {}
+        self.on_change: Callable[[], None] | None = None  # called after every update, outside the lock
+
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            try:
+                self.on_change()
+            except Exception:  # noqa: BLE001
+                pass
 
     def record_call(self, role: str, task_id: str | None, model: str | None, tokens: int | None, seconds: float) -> None:
         """Record one model call; tokens None means the provider did not report usage."""
@@ -35,21 +43,25 @@ class MetricsRecorder:
                 self.tokens.setdefault(role, None)
             else:
                 self.tokens[role] = (self.tokens.get(role) or 0) + tokens
+        self._changed()
 
     def record_retry(self, role: str) -> None:
         """Record one backoff retry."""
         with self._lock:
             self.retries[role] += 1
+        self._changed()
 
     def record_stage(self, stage: str, seconds: float) -> None:
         """Record the duration of a stage."""
         with self._lock:
             self.stage_seconds[stage] = seconds
+        self._changed()
 
     def record_debug(self, rounds: int, outcome: str) -> None:
         """Record the debug loop result."""
         with self._lock:
             self.debug_rounds, self.debug_outcome = rounds, outcome
+        self._changed()
 
     def record_test(self, run: TestRun) -> None:
         """Remember the newest test run."""
@@ -63,16 +75,48 @@ class MetricsRecorder:
             return {"calls": sum(self.calls.values()), "tokens": sum(known) if known else None,
                     "retries": sum(self.retries.values())}
 
-    def restore(self, calls: int = 0, tokens: int | None = None, retries: int = 0) -> None:
-        """Restore totals from status.md after a resume, attributed to the pseudo role `previous`."""
+    def snapshot(self) -> dict[str, Any]:
+        """Cumulative numbers in a JSON-safe form, persisted in status.md so a resumed run keeps them."""
         with self._lock:
-            if calls:
-                self.calls["previous"] += calls
-            if tokens is not None:
-                self.tokens["previous"] = tokens
-            if retries:
-                self.retries["previous"] += retries
-
+            return {"calls": dict(self.calls), "tokens": dict(self.tokens), "complete": self.complete,
+                    "retries": dict(self.retries), "stage_seconds": dict(self.stage_seconds),
+                    "debug_rounds": self.debug_rounds, "debug_outcome": self.debug_outcome,
+                    "models": dict(self.models)}
+    def restore(self, data: Any) -> None:
+        """Restore the numbers saved by `snapshot()` after a resume. Malformed data is ignored."""
+        if not isinstance(data, dict):
+            return
+        def ints(raw: Any, nullable: bool = False) -> dict[str, int | None]:
+            out: dict[str, int | None] = {}
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                        out[str(k)] = v
+                    elif nullable and v is None:
+                        out[str(k)] = None
+            return out
+        with self._lock:
+            for k, v in ints(data.get("calls")).items():
+                self.calls[k] += v or 0
+            for k, v in ints(data.get("tokens"), True).items():
+                self.tokens[k] = v  # restore runs on a fresh recorder, before any call is made
+            for k, v in ints(data.get("retries")).items():
+                self.retries[k] += v or 0
+            raw = data.get("stage_seconds")
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        self.stage_seconds[str(k)] = float(v)
+            if data.get("complete") is False:
+                self.complete = False
+            if isinstance(data.get("debug_rounds"), int) and not isinstance(data.get("debug_rounds"), bool):
+                self.debug_rounds = data["debug_rounds"]
+            if isinstance(data.get("debug_outcome"), str):
+                self.debug_outcome = data["debug_outcome"]
+            if isinstance(data.get("models"), dict):
+                for k, v in data["models"].items():
+                    if isinstance(v, str):
+                        self.models.setdefault(str(k), v)
     def finish(self, **info: Any) -> RunSummary:
         """Build the RunSummary; `info` supplies run id, idea, outcome, times and other facts."""
         with self._lock:

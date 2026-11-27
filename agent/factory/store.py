@@ -22,8 +22,8 @@ STAGE_AUTHORS = {"requirements": "Analyst", "design": "Architect", "testing": "T
 FIXED_OWNERS = {"spec.md": "Analyst", "design.md": "Architect", "tasks.md": "Architect",
                 "tests.md": "Tester", "docs.md": "Writer"}
 EXTRAS_KEYS = ("revisions", "corrections", "author_runs", "debug_rounds", "pending_checkpoint",
-               "last_test_exit", "last_test_pass_rate", "metrics", "state", "segments", "approved")
-MERGED_KEYS = ("revisions", "corrections", "author_runs")
+               "last_test_exit", "last_test_pass_rate", "metrics", "state", "segments", "approved", "reviewed")
+MERGED_KEYS = ("revisions", "corrections", "author_runs", "reviewed")
 
 
 class OwnershipError(Exception):

@@ -360,3 +360,51 @@ def test_snapshot_limit_skips_audit_with_warning_and_run_passes(tmp_path):
     res = runner.run()
     assert res.outcome == "passed", res.report
     assert any("snapshot limit" in e.data.get("message", "") for e in types(runner, "warning"))
+def _interrupt_at_first_checkpoint(tmp_path):
+    runner, factory = make_runner(tmp_path, auto_checkpoints=False)
+    handle = runner.start()
+    wait_pending(runner)
+    before = runner.recorder.snapshot()
+    totals = runner.recorder.totals()
+    handle.cancel("restart")
+    assert handle.wait(15).outcome == "cancelled"
+    return runner, factory, before, totals
+
+
+def test_resume_restores_cumulative_metrics(tmp_path):
+    runner, _, before, totals = _interrupt_at_first_checkpoint(tmp_path)
+    assert totals["calls"] >= 2 and totals["tokens"]
+    saved = runner.store.read_status()["metrics"]           # persisted in status.md
+    assert saved["calls"]["Analyst"] == before["calls"]["Analyst"] and saved["wall_seconds"] > 0
+    runner2, factory2 = make_runner(tmp_path, resume=runner.store.run_id)
+    res = runner2.run()
+    assert res.outcome == "passed" and res.summary["resumed"] is True
+    s = res.summary
+    assert s["calls"]["per_role"]["Analyst"] == before["calls"]["Analyst"]      # Analyst did not re-run
+    assert s["calls"]["total"] == sum(s["calls"]["per_role"].values()) > totals["calls"]
+    assert s["tokens"]["total"] > totals["tokens"] and s["tokens"]["per_role"]["Analyst"] == before["tokens"]["Analyst"]
+    assert s["wall_seconds"] >= saved["wall_seconds"]
+    assert s["stage_seconds"]["requirements"] == before["stage_seconds"].get("requirements", s["stage_seconds"]["requirements"])
+    assert s["tests"]["pass_rate"] == 1.0
+
+
+def test_resume_reuses_a_finished_review_but_not_an_unfinished_one(tmp_path):
+    runner, factory, _, _ = _interrupt_at_first_checkpoint(tmp_path)
+    assert [c.node_id for c in factory.created if c.role == "Reviewer"] == ["requirements:review"]
+    rid = runner.store.run_id
+    runner2, factory2 = make_runner(tmp_path, resume=rid)
+    res = runner2.run()
+    assert res.outcome == "passed"
+    reviews = [c.node_id for c in factory2.created if c.role == "Reviewer"]
+    assert "requirements:review" not in reviews and "design:review" in reviews      # only the finished one is reused
+    reused = [e for e in types(runner2, "review") if e.data.get("reused")]
+    assert [e.stage for e in reused] == ["requirements"]
+
+
+def test_resume_does_not_reuse_a_review_when_the_artifact_changed(tmp_path):
+    runner, _, _, _ = _interrupt_at_first_checkpoint(tmp_path)
+    spec = runner.store.dir / "spec.md"
+    spec.write_text(spec.read_text() + "\nA late human note.\n")
+    runner2, factory2 = make_runner(tmp_path, resume=runner.store.run_id)
+    runner2.run()
+    assert "requirements:review" in [c.node_id for c in factory2.created if c.role == "Reviewer"]

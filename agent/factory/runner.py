@@ -95,6 +95,8 @@ def _sha_file(path: Path) -> str | None:
         return None
 
 
+def _sha_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 class FactoryRunner:
     """Runs the factory for one idea. Create it, subscribe to `bus`, then `start()` or `run()`."""
 
@@ -147,6 +149,8 @@ class FactoryRunner:
         self.user_cancelled = False
         self.debug_limit = False
         self._started_at = time.time()
+        self._prior_wall = 0.0  # seconds spent in earlier segments of a resumed run
+        self._reusable_reviews: dict[str, dict] = {}
         self._scheduler: Scheduler | None = None
         self._executor: ParallelExecutor | None = None
         self.scope_violations = 0
@@ -238,13 +242,36 @@ class FactoryRunner:
             if isinstance(dr, str) and dr.isdigit():
                 self._counters["author_runs"].setdefault("__debug_rounds__", int(dr))
             st.update_extras(**{k: dict(v) for k, v in self._counters.items()})
-            st.read_test_run()
+            last = st.read_test_run()
+            if last is not None:
+                self.recorder.test = last
+            metrics = extras.get("metrics")
+            if isinstance(metrics, dict):
+                self.recorder.restore(metrics)
+                wall = metrics.get("wall_seconds")
+                if isinstance(wall, (int, float)) and not isinstance(wall, bool) and wall >= 0:
+                    self._prior_wall = float(wall)
+            reviewed = extras.get("reviewed")
+            if isinstance(reviewed, dict):
+                self._reusable_reviews = {k: v for k, v in reviewed.items() if isinstance(v, dict)}
             if extras.get("settings_hash") not in (None, self.fs.settings_hash()):
                 self.warnings.append("factory settings changed since this run started")
+        self.recorder.on_change = self._persist_metrics  # set after restore so it is not saved half-restored
+        self._persist_metrics()
         self.bus.publish("run_started", idea=self.idea[:200], stages=list(self.fs.stages),
                          concurrency=self.fs.concurrency,
                          models={r: m for r, m in resolved.items() if m})
+        if self.resumed:
+            self.bus.publish("metrics", totals=self.recorder.totals())
 
+    def _wall_seconds(self) -> float:
+        return self._prior_wall + (time.time() - self._started_at)
+    def _persist_metrics(self) -> None:
+        """Save the cumulative metrics in status.md so a resume continues from them."""
+        try:
+            self.store.update_extras(metrics={**self.recorder.snapshot(), "wall_seconds": round(self._wall_seconds(), 3)})
+        except Exception:  # noqa: BLE001
+            pass
     def _build_scheduler(self) -> Scheduler:
         nodes = build_static_nodes(self.fs.stages)
         sched = Scheduler(nodes, self.fs.concurrency)
@@ -514,6 +541,12 @@ class FactoryRunner:
             text = build_slice(SliceRequest("reviewer", stage=stage), docs, None, self.fs.slice_max_chars).text
             if extra_slice:
                 text += "\n\n" + extra_slice
+            # the reviewer also reads the artifacts themselves, so they are part of its input
+            digest = _sha_text(text + "".join(f"\n{n}\n{self.store.read(n) or ''}" for n in sorted(docs)))
+            if not correction:
+                reused = self._reuse_review(stage, digest)
+                if reused is not None:
+                    return reused
             n = self._counter("author_runs", f"{stage}:review") + 1
             out = self._agent("Reviewer", f"{stage}:review",
                               f"Review the {stage} stage and write reviews/{stage}.md.", text, (), stage, correction)
@@ -524,12 +557,31 @@ class FactoryRunner:
                 verdict = verdict_of(doc)
                 notes = doc.text.split("## Notes", 1)[-1].strip()
                 self.bus.publish("review", stage=stage, verdict=verdict, notes=notes[:1000])
+                review_sha = _sha_file(self.store.dir / "reviews" / f"{stage}.md")
+                if review_sha:
+                    self.store.update_extras(reviewed={stage: {"input": digest, "review": review_sha,
+                                                               "verdict": verdict}})
                 return verdict, notes
             if out.outcome == "cancelled":
                 return None, "cancelled"
             correction = format_correction(problems, f"reviews/{stage}.md")
         return None, "reviewer produced no valid verdict"
 
+    def _reuse_review(self, stage: str, digest: str) -> tuple[str | None, str] | None:
+        """On resume, reuse a finished review of exactly the same input (once per stage)."""
+        saved = self._reusable_reviews.pop(stage, None)
+        if not self.resumed or not saved or saved.get("input") != digest:
+            return None
+        path = self.store.dir / "reviews" / f"{stage}.md"
+        if _sha_file(path) != saved.get("review"):
+            return None
+        doc = self.store.parse(f"reviews/{stage}.md")
+        if doc is None or validate_review(doc, f"reviews/{stage}.md"):
+            return None
+        verdict = verdict_of(doc)
+        notes = doc.text.split("## Notes", 1)[-1].strip()
+        self.bus.publish("review", stage=stage, verdict=verdict, notes=notes[:1000], reused=True)
+        return verdict, notes
     def _checkpoint(self, stage: str, artifacts: list[str]) -> Any:
         force = bool(self.fs.pause_on_unknown.get(stage)) and bool(self.store.open_unknowns())
         can_reject = self._counter("revisions", stage) < self.fs.max_revisions
@@ -772,6 +824,7 @@ class FactoryRunner:
 
     # ---- finish ----
     def _finish(self, outcome: str, error: str | None) -> None:
+        self._persist_metrics()
         st = self.store
         sched = self._scheduler
         failed = [n.id for n, s in sched.snapshot() if s == Status.FAILED] if sched else []
@@ -791,7 +844,7 @@ class FactoryRunner:
         summary = self.recorder.finish(
             run_id=st.run_id, idea=self.idea[:200], outcome=outcome, exit_code=exit_code,
             started=datetime.fromtimestamp(self._started_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            ended=ended, wall_seconds=time.time() - self._started_at, debug_max_rounds=self.fs.debug_max_rounds,
+            ended=ended, wall_seconds=self._wall_seconds(), debug_max_rounds=self.fs.debug_max_rounds,
             failed_tasks=failed, skipped_tasks=skipped, corrections=extras.get("corrections", {}),
             revisions=extras.get("revisions", {}), unresolved_unknowns=[u[0] for u in st.open_unknowns()],
             resumed=self.resumed, scope_violations=self.scope_violations, changes=changes)
