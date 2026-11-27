@@ -94,7 +94,9 @@ table.t { border-collapse: collapse; width: 100%; } table.t th, table.t td { tex
 .kv { display: flex; gap: 16px; flex-wrap: wrap; } .kv div { background: var(--bg3); border-radius: 6px; padding: 4px 10px; }
 .graph { overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2); padding: 8px; }
 .graph text { fill: var(--fg); font-size: 11px; } .graph .stage-label { fill: var(--muted); font-weight: 600; text-transform: uppercase; }
-.graph .edge { stroke: var(--muted); fill: none; opacity: .6; } .graph rect.n { stroke: var(--border); stroke-width: 1; cursor: pointer; }
+.graph .edge { stroke: var(--muted); fill: none; opacity: .35; stroke-width: 1.2; transition: opacity .12s; }
+.graph .focused .edge { opacity: .08; } .graph .focused .edge.hl { opacity: 1; stroke: var(--accent); stroke-width: 2; }
+.graph .gnode.dim { opacity: .35; } .graph .nt1 { fill: #fff; font-weight: 600; } .graph .nt2 { fill: #fff; opacity: .85; font-size: 10px; } .graph rect.n { stroke: var(--border); stroke-width: 1; cursor: pointer; }
 .s-pending { fill: #6b7079; } .s-running { fill: var(--run); } .s-done { fill: var(--ok); } .s-failed { fill: var(--err); } .s-skipped { fill: #4a4d54; } .s-cancelled { fill: #4a4d54; } .s-awaiting { fill: var(--warn); }
 .s-running { animation: pulse 1.2s ease-in-out infinite; } @keyframes pulse { 50% { opacity: .55; } }
 .legend span { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 12px; vertical-align: middle; }

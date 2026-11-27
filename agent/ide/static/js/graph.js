@@ -1,45 +1,42 @@
-// SVG pipeline graph: columns are stages, rows are nodes, edges follow `deps`.
+// SVG pipeline graph: columns are stages, rows are nodes, edges follow `deps` (reduced, dimmed, highlighted on hover/selection).
 import { h, svg } from './dom.js';
+import { H, PAD, COL, W, edgePath, layoutGraph } from './graph-layout.js';
 
-const W = 138, H = 30, COL = 176, ROW = 42, PAD = 14, TOP = 26;
+let selected = null;
 
 export function drawGraph(nodes, stages, awaiting, onClick) {
-  const cols = stages.length ? stages : [...new Set(nodes.map((n) => n.stage))];
-  const perStage = new Map(cols.map((s) => [s, []]));
-  for (const n of [...nodes].sort((a, b) => a.order - b.order)) {
-    if (!perStage.has(n.stage)) perStage.set(n.stage, []);
-    perStage.get(n.stage).push(n);
-  }
-  const pos = new Map();
-  let maxRows = 1;
-  [...perStage.keys()].forEach((stage, ci) => {
-    perStage.get(stage).forEach((n, ri) => { pos.set(n.id, { x: PAD + ci * COL, y: TOP + ri * ROW }); });
-    maxRows = Math.max(maxRows, perStage.get(stage).length);
-  });
-  const width = PAD * 2 + perStage.size * COL;
-  const height = TOP + maxRows * ROW + PAD;
+  const { pos, stages: cols, width, height, edges } = layoutGraph(nodes, stages);
   const root = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'Factory pipeline graph' });
-  [...perStage.keys()].forEach((stage, ci) => root.append(svg('text', { class: 'stage-label', x: PAD + ci * COL, y: 14 }, stage)));
-  for (const n of nodes) {
-    const to = pos.get(n.id);
-    for (const dep of n.deps || []) {
-      const from = pos.get(dep);
-      if (!from || !to) continue;
-      const x1 = from.x + W, y1 = from.y + H / 2, x2 = to.x, y2 = to.y + H / 2;
-      const dx = Math.max(24, Math.abs(x2 - x1) / 2);
-      root.append(svg('path', { class: 'edge', d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}` }));
+  cols.forEach((stage, ci) => root.append(svg('text', { class: 'stage-label', x: PAD + ci * COL, y: 14 }, stage)));
+  const edgeEls = edges.filter((e) => pos.has(e.from) && pos.has(e.to)).map((e) => {
+    const el = svg('path', { class: 'edge', 'data-from': e.from, 'data-to': e.to, d: edgePath(pos.get(e.from), pos.get(e.to)) });
+    root.append(el);
+    return { e, el };
+  });
+  const nodeEls = new Map();
+  const focus = (id) => {
+    root.classList.toggle('focused', Boolean(id));
+    for (const { e, el } of edgeEls) el.classList.toggle('hl', Boolean(id) && (e.from === id || e.to === id));
+    for (const [nid, g] of nodeEls) {
+      const linked = Boolean(id) && (nid === id || edgeEls.some(({ e }) => (e.from === id && e.to === nid) || (e.to === id && e.from === nid)));
+      g.classList.toggle('dim', Boolean(id) && !linked);
     }
-  }
+  };
   for (const n of nodes) {
     const p = pos.get(n.id);
     const status = awaiting.has(n.id) ? 'awaiting' : n.status;
     const label = n.id.length > 20 ? `${n.id.slice(0, 19)}…` : n.id;
-    const g = svg('g', { class: 'gnode', 'data-node': n.id, onclick: () => onClick(n) });
+    const g = svg('g', { class: 'gnode', 'data-node': n.id,
+      onclick: () => { selected = selected === n.id ? null : n.id; focus(selected); onClick(n); },
+      onmouseenter: () => focus(n.id), onmouseleave: () => focus(selected) });
     g.append(svg('title', {}, `${n.id}\n${n.role || 'runtime'} · ${status}${n.owns && n.owns.length ? '\nowns: ' + n.owns.join(', ') : ''}`));
     g.append(svg('rect', { class: `n s-${status}`, x: p.x, y: p.y, width: W, height: H, rx: 6 }));
-    g.append(svg('text', { x: p.x + 8, y: p.y + 13, style: 'fill:#fff;font-weight:600' }, label));
-    g.append(svg('text', { x: p.x + 8, y: p.y + 25, style: 'fill:#fff;opacity:.85;font-size:10px' }, `${n.role || 'runtime'} · ${status}`));
+    g.append(svg('text', { x: p.x + 8, y: p.y + 13, class: 'nt1' }, label));
+    g.append(svg('text', { x: p.x + 8, y: p.y + 25, class: 'nt2' }, `${n.role || 'runtime'} · ${status}`));
+    nodeEls.set(n.id, g);
     root.append(g);
   }
+  if (selected && !nodeEls.has(selected)) selected = null;
+  focus(selected);
   return h('div', { class: 'graph', 'data-testid': 'pipeline-graph' }, root);
 }
