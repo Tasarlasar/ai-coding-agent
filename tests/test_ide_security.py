@@ -162,3 +162,58 @@ def test_body_size_limits(tmp_path):
             async with session.put(base + "/api/file", data=b"x" * 5_100_000, headers=h) as r:
                 assert r.status == 413
     run(go())
+def test_stray_requests_without_credentials_never_lock_out_a_valid_launch(tmp_path):
+    async def go():
+        async with running(tmp_path, authed=False) as (server, session, base):
+            for path in ("/", "/api/workspace", "/static/index.html", "/ws", "/api/tree"):
+                for _ in range(15):
+                    async with session.get(base + path) as r:
+                        assert r.status == 401  # never 429
+            async with session.post(base + "/api/nothing", json={}, headers={"Origin": base}) as r:
+                assert r.status == 401
+            async with session.get(f"{base}/?t={server.config.token}", allow_redirects=False) as r:
+                assert r.status == 302
+    run(go())
+def test_wrong_tokens_are_throttled_and_the_window_expires(tmp_path):
+    clock = Clock()
+    async def go():
+        async with running(tmp_path, authed=False, clock=clock) as (server, session, base):
+            wrong = "b" * len(server.config.token)
+            for _ in range(security.FAIL_LIMIT):
+                async with session.get(f"{base}/?t={wrong}") as r:
+                    assert r.status == 401
+            async with session.get(f"{base}/?t={server.config.token}", allow_redirects=False) as r:
+                assert r.status == 429  # presented-credential brute force is still limited
+            clock.t += security.FAIL_WINDOW_S - 1
+            async with session.get(f"{base}/?t={wrong}") as r:
+                assert r.status == 429
+            clock.t += 2
+            async with session.get(f"{base}/?t={server.config.token}", allow_redirects=False) as r:
+                assert r.status == 302
+    run(go())
+def test_wrong_cookies_are_throttled_but_do_not_block_the_launch_link(tmp_path):
+    clock = Clock()
+    async def go():
+        async with running(tmp_path, authed=False, clock=clock) as (server, session, base):
+            stale = {"Cookie": "agent_ide=" + "c" * 43}
+            for _ in range(security.FAIL_LIMIT):
+                async with session.get(base + "/api/workspace", headers=stale) as r:
+                    assert r.status == 401
+            async with session.get(base + "/api/workspace", headers=stale) as r:
+                assert r.status == 429
+            # a stale tab keeps hammering with an old cookie; the launch link still works
+            async with session.get(f"{base}/?t={server.config.token}", headers=stale, allow_redirects=False) as r:
+                assert r.status == 302
+            clock.t += security.FAIL_WINDOW_S + 1
+            async with aiohttp.ClientSession() as bare:
+                async with bare.get(base + "/api/workspace", headers=stale) as r:
+                    assert r.status == 401
+    run(go())
+def test_auth_state_counts_per_kind_with_a_fake_clock():
+    clock = Clock()
+    state = security.AuthState("tok", "sess", clock)
+    for _ in range(security.FAIL_LIMIT):
+        state.note_failure("cookie")
+    assert state.throttled("cookie") and not state.throttled("token")
+    clock.t += security.FAIL_WINDOW_S + 0.1
+    assert not state.throttled("cookie")

@@ -75,32 +75,34 @@ class TokenBucket:
 
 
 class AuthState:
-    """Launch token, session cookie secret, token exchange window and failure throttle."""
+    """Launch token, session cookie secret, token exchange window and failure throttles.
 
+    Only attempts that present a credential are counted: a wrong launch token, or a wrong session cookie.
+    Requests with no credential at all (a stray no-cors request to the loopback port) get a plain 401 and
+    never count. Token failures and cookie failures use separate counters, so an old browser tab that keeps
+    sending a stale cookie cannot lock out a launch link, and vice versa.
+    """
     def __init__(self, token: str, session_secret: str, clock: Clock = time.monotonic) -> None:
         self.token, self.session_secret, self.clock = token, session_secret, clock
         self._first_use: float | None = None
         self._first_peer: str | None = None
-        self._failures: deque[float] = deque()
+        self._failures: dict[str, deque[float]] = {"token": deque(), "cookie": deque()}
         self._lock = threading.Lock()
-
-    def throttled(self) -> bool:
-        """True when too many failed attempts happened in the window."""
+    def throttled(self, kind: str = "token") -> bool:
+        """True when too many failed attempts of this kind (`token` or `cookie`) happened in the window."""
         with self._lock:
             now = self.clock()
-            while self._failures and now - self._failures[0] > FAIL_WINDOW_S:
-                self._failures.popleft()
-            return len(self._failures) >= FAIL_LIMIT
-
-    def note_failure(self) -> None:
-        """Record a failed authentication attempt."""
+            failures = self._failures[kind]
+            while failures and now - failures[0] > FAIL_WINDOW_S:
+                failures.popleft()
+            return len(failures) >= FAIL_LIMIT
+    def note_failure(self, kind: str = "token") -> None:
+        """Record a failed attempt that carried a credential."""
         with self._lock:
-            self._failures.append(self.clock())
-
+            self._failures[kind].append(self.clock())
     def cookie_ok(self, value: str | None) -> bool:
         """True when the cookie holds the session secret."""
         return value is not None and tokens_equal(value, self.session_secret)
-
     def exchange(self, candidate: str, peer: str | None) -> bool:
         """Check a launch token. Valid for 30 s after the first use, from the first peer only."""
         match = tokens_equal(candidate, self.token)
@@ -112,8 +114,6 @@ class AuthState:
                 self._first_use, self._first_peer = now, peer
                 return True
             return now - self._first_use <= TOKEN_REUSE_S and peer == self._first_peer
-
-
 def new_secret() -> str:
     """A fresh 256-bit URL-safe secret."""
     return _secrets.token_urlsafe(32)
@@ -179,29 +179,31 @@ def build_middlewares(auth: AuthState, port_of: Callable[[], int]) -> list:
             return _json(403, "bad_origin")
         return await handler(request)
 
+    def _limited() -> web.Response:
+        resp = _json(429, "rate_limited")
+        resp.headers["Retry-After"] = "60"
+        return resp
     @web.middleware
     async def auth_mw(request: web.Request, handler):
-        if auth.cookie_ok(request.cookies.get(COOKIE)):
+        cookie = request.cookies.get(COOKIE)
+        if auth.cookie_ok(cookie):
             return await handler(request)
         candidate = request.query.get("t")
         if request.method == "GET" and request.path == "/" and candidate is not None:
-            if auth.throttled():
-                resp = _json(429, "rate_limited")
-                resp.headers["Retry-After"] = "60"
-                return resp
+            if auth.throttled("token"):
+                return _limited()
             if auth.exchange(candidate, request.remote):
                 resp = web.Response(status=302, headers={"Location": "/"})
                 resp.set_cookie(COOKIE, auth.session_secret, httponly=True, samesite="Strict", path="/")
                 return resp
-            auth.note_failure()
+            auth.note_failure("token")
             return _json(401, "unauthorized")
-        if auth.throttled():
-            resp = _json(429, "rate_limited")
-            resp.headers["Retry-After"] = "60"
-            return resp
-        auth.note_failure()
+        if cookie is None or cookie == "":
+            return _json(401, "unauthorized")  # no credential presented: never counted
+        if auth.throttled("cookie"):
+            return _limited()
+        auth.note_failure("cookie")
         return _json(401, "unauthorized")
-
     return [headers_mw, size_mw, host_mw, origin_mw, auth_mw]
 
 
