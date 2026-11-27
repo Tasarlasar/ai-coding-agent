@@ -37,9 +37,11 @@ class FactoryService:
             self.user_touched.add(rel)
 
     def start(self, idea: str = "", concurrency: int | None = None, debug_rounds: int | None = None,
-              yes_checkpoints: bool = False, resume: str | None = None) -> str:
+              yes_checkpoints: bool = False, resume: str | None = None, review_mode: str = "supervised") -> str:
         """Start or resume a run and return its id. Raises RuntimeError("busy") or ValueError(message)."""
         idea = (idea or "").strip()
+        if review_mode not in ("supervised", "auto"):
+            raise ValueError("review mode must be supervised or auto")
         if resume is None and not idea:
             raise ValueError("an idea is required")
         if len(idea) > MAX_IDEA:
@@ -82,13 +84,16 @@ class FactoryService:
                 cfg.workspace, base, fs, factory, idea, resume=resume, confirm=self.svc.broker.ask,
                 session_allow=session_allow, auto_checkpoints=yes_checkpoints, stub=cfg.stub,
                 user_touched=self.user_touched, terminal_active=self.svc.terminal_active,
-                max_steps_explicit=explicit)
+                max_steps_explicit=explicit,
+                tool_wrapper=lambda tools, role, node_id, run_id: self.svc.changes.wrap_tools(
+                    tools, role, node_id, review_mode, run_id))
         except BaseException:
             self.svc.activity.release()
             raise
         self.runner = runner
         self.svc.terminal.mark_run_start()
         runner.bus.subscribe(lambda ev: self.svc.hub.publish_event(ev.to_json()))
+        runner.bus.subscribe(self._note_commit)
         self.handle = runner.start()
         handle = self.handle
 
@@ -105,6 +110,10 @@ class FactoryService:
         self._watcher.start()
         return runner.store.run_id
 
+    def _note_commit(self, ev) -> None:
+        """A task commit marks its change records, so the diff view can warn that a reject will not undo the commit."""
+        if ev.type == "git_commit" and ev.task_id:
+            self.svc.changes.mark_committed(ev.run_id, ev.task_id, list(ev.data.get("files", [])), str(ev.data.get("sha", "")))
     def stop(self) -> None:
         """Cancel the running factory (idempotent)."""
         if self.handle is not None and not self.handle.done:

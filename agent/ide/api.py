@@ -39,7 +39,7 @@ class Services:
         self.loop: asyncio.AbstractEventLoop | None = None
         cfg = server.config
         self.files = FileService(cfg.workspace, cfg.max_open_bytes, cfg.max_save_bytes)
-        self.changes = ChangeStore(self.files)
+        self.changes = ChangeStore(self.files, run_active=lambda: self.factory.active)
         self.watcher = Watcher(cfg.workspace)
         self.settings = SettingsService(cfg.workspace, cfg.overrides)
         self.session_allow: set[str] = set()
@@ -54,7 +54,8 @@ class Services:
         self.terminal = TerminalManager(self)
 
     def _change_recorded(self, rec) -> None:
-        self.hub.publish_ide("change_recorded", id=rec.id, path=rec.path, role=rec.role)
+        self.hub.publish_ide("change_recorded", id=rec.id, path=rec.path, role=rec.role, task_id=rec.task_id,
+                             run_id=rec.run_id, mode=rec.mode, status=rec.status())
         self.hub.publish_ide("fs_changed", paths=[rec.path])
 
     def terminal_active(self) -> bool:
@@ -172,6 +173,15 @@ def register(app: web.Application, server: "IdeServer") -> None:
         return web.json_response(svc.changes.decide(_int(request.match_info["id"], 0, 1, 10**9), decisions).to_json())
 
     @_guard
+    async def changes_accept_all(request: web.Request) -> web.Response:
+        body = await read_json(request)
+        ids = body.get("ids")
+        if ids is not None and not (isinstance(ids, list) and len(ids) <= 500 and all(
+                isinstance(i, int) and not isinstance(i, bool) for i in ids)):
+            raise FileError(400, "invalid", "ids must be a list of integers")
+        done = svc.changes.accept_pending(ids)
+        return web.json_response({"accepted": [r.id for r in done], "pending": svc.changes.pending_count()})
+    @_guard
     async def runs_list(request: web.Request) -> web.Response:
         return web.json_response({"runs": runs.list_runs(ws)})
 
@@ -234,6 +244,7 @@ def register(app: web.Application, server: "IdeServer") -> None:
     app.router.add_post("/api/fs/rename", fs_rename)
     app.router.add_delete("/api/fs", fs_delete)
     app.router.add_get("/api/changes", changes_list)
+    app.router.add_post("/api/changes/accept_all", changes_accept_all)
     app.router.add_get("/api/changes/{id}", change_get)
     app.router.add_post("/api/changes/{id}/hunks", change_hunks)
     app.router.add_get("/api/factory/runs", runs_list)

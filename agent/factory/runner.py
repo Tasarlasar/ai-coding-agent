@@ -107,7 +107,8 @@ class FactoryRunner:
                  user_touched: UserTouched | None = None,
                  terminal_active: Callable[[], bool] = lambda: False,
                  test_executor: Callable[[], TestRun] | None = None, max_steps_explicit: bool = False,
-                 config_warnings: list[str] | None = None) -> None:
+                 config_warnings: list[str] | None = None,
+                 tool_wrapper: Callable[[dict, str, str, str], dict] | None = None) -> None:
         self.workspace, self.base, self.fs = workspace, base_settings, fs
         self.idea = idea
         self.resumed = resume is not None
@@ -136,7 +137,8 @@ class FactoryRunner:
         self.stub = stub
         self.rc = RunContext(workspace, base_settings, fs, self.store, self.bus, self.recorder, provider_factory,
                              self.cancel, self.clock, self.confirm, self.session_allow,
-                             threading.BoundedSemaphore(fs.concurrency), max_steps_explicit, stub)
+                             threading.BoundedSemaphore(fs.concurrency), max_steps_explicit, stub,
+                             tool_wrapper=tool_wrapper)
         self.warnings: list[str] = list(config_warnings or [])
         self.result: RunResult | None = None
         self._lock = threading.RLock()
@@ -437,7 +439,9 @@ class FactoryRunner:
     def _commit(self, owns: tuple, node_id: str, role: str) -> None:
         files = [p for p in owns if not p.endswith("/") and (self.workspace.root / p).exists()]
         if files:
-            self.git_guard.commit(files, node_id, role)
+            sha = self.git_guard.commit(files, node_id, role)
+            if sha:
+                self.bus.publish("git_commit", role=role, task_id=node_id, sha=sha[:12], files=files[:50])
 
     # ---- validation helpers ----
     def _vctx(self) -> ValidationContext:

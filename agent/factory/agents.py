@@ -54,6 +54,8 @@ class RunContext:
     limiter: threading.BoundedSemaphore
     max_steps_explicit: bool = False
     stub: bool = False
+    # optional (tools, role, node_id, run_id) -> tools; the IDE uses it to capture write/edit before/after text
+    tool_wrapper: Callable[[dict, str, str, str], dict] | None = None
     rng: random.Random = field(default_factory=random.Random)
     confirm_lock: threading.Lock = field(default_factory=threading.Lock)
     scope_log: list = field(default_factory=list)
@@ -134,7 +136,10 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
         elif kind == "context":
             rc.bus.publish("context_usage", role=role, task_id=node_id, **data)
 
-    loop = AgentLoop(provider, tools_for_role(spec_role, rc.store, rc.bus, node_id), rc.workspace, settings,
+    tools = tools_for_role(spec_role, rc.store, rc.bus, node_id)
+    if rc.tool_wrapper is not None:
+        tools = rc.tool_wrapper(tools, role, node_id, rc.store.run_id)
+    loop = AgentLoop(provider, tools, rc.workspace, settings,
                      gate, context, changelog, emit, system_prompt=spec_role.prompt, cancel=rc.cancel,
                      on_event=on_event)
     where = ", ".join(patterns) or "(none)"

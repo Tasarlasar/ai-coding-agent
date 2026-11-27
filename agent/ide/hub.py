@@ -248,17 +248,20 @@ class WsHub:
                 raise CommandError("invalid", f"{name} must be an integer from {lo} to {hi}")
             return v
 
+        mode = data.get("review_mode", "supervised")
+        if mode not in ("supervised", "auto"):
+            raise CommandError("invalid", "review_mode must be supervised or auto")
         try:
             if type_ == "factory.resume":
                 rid = data.get("run_id")
                 if not isinstance(rid, str) or not valid_run_id(rid):
                     raise CommandError("invalid", "invalid run id")
-                return {"run_id": svc.factory.start(resume=rid)}
+                return {"run_id": svc.factory.start(resume=rid, review_mode=mode)}
             idea = data.get("idea")
             if not isinstance(idea, str) or not 1 <= len(idea.strip()) <= 4000:
                 raise CommandError("invalid", "idea must be 1 to 4000 characters")
             return {"run_id": svc.factory.start(idea, opt("concurrency", 1, 8), opt("debug_rounds", 1, 20),
-                                                data.get("yes_checkpoints") is True)}
+                                                data.get("yes_checkpoints") is True, review_mode=mode)}
         except RuntimeError:
             raise CommandError("busy", "another task is running") from None
         except ValueError as exc:

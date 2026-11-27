@@ -139,7 +139,7 @@ class ChatSession:
                     elif kind == "usage":
                         bus.publish("usage", **data)
 
-                loop = AgentLoop(provider, self.svc.changes.wrap_tools(build_tools(), None, run_id), workspace,
+                loop = AgentLoop(provider, self.svc.changes.wrap_tools(build_tools(), None, run_id, review_mode, run_id), workspace,
                                  settings, gate, ContextManager(provider, settings, lambda m: emit("warning", m)),
                                  ChangeLog(workspace), emit, cancel=self.cancel, on_event=on_event)
                 result = loop.run_task(text)
