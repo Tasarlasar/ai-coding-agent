@@ -26,3 +26,17 @@ def test_core_does_not_import_cli_or_litellm(mod):
         pytest.skip("module not created yet")
     for name in imports(path):
         assert not name.startswith(("agent.cli", "litellm", "agent.providers.litellm_provider")), name
+
+
+PURE_FACTORY = ["formats", "validator", "trace", "slicing", "scopes", "graph", "scheduler",
+                "retry", "metrics", "debug_loop", "testrun"]
+FORBIDDEN_PURE = ("threading", "subprocess", "aiohttp", "agent.ide")
+
+
+@pytest.mark.parametrize("mod", PURE_FACTORY)
+def test_pure_factory_modules_have_no_io_imports(mod):
+    path = AGENT / "factory" / f"{mod}.py"
+    if not path.exists():
+        pytest.skip("module not created yet")
+    for name in imports(path):
+        assert not name.startswith(FORBIDDEN_PURE), f"{mod} imports {name}"
