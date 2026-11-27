@@ -92,3 +92,23 @@ status: final
 describes: [DES-1, DES-2]
 file: docs/usage.md
 """
+
+
+def make_runner(tmp_path, factory=None, fs_over=None, perms=None, **kw):
+    """Build a FactoryRunner on the stub provider inside tmp_path/ws."""
+    from dataclasses import replace
+    from agent import config
+    from agent.factory.config import FactorySettings
+    from agent.factory.runner import FactoryRunner
+    from agent.factory.stub_scripts import IDEA, StubProviderFactory
+    from agent.workspace import Workspace
+    ws_path = tmp_path / "ws"
+    ws_path.mkdir(exist_ok=True)
+    ws = Workspace.validate(str(ws_path))
+    allow = {"read": "allow", "write": "allow", "edit": "allow", "shell": "allow"}
+    base = config.load_settings(ws_path, {"model": "stub-model", "permissions": perms or allow}).settings
+    fs = replace(FactorySettings(), **(fs_over or {}))
+    factory = factory or StubProviderFactory()
+    kw.setdefault("auto_checkpoints", True)
+    runner = FactoryRunner(ws, base, fs, factory, kw.pop("idea", IDEA), stub=True, **kw)
+    return runner, factory

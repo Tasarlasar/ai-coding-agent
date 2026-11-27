@@ -1,0 +1,820 @@
+"""FactoryRunner: the fixed pipeline, run by a coordinator thread over the DAG scheduler."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from agent import secrets
+from agent.changelog import ChangeLog
+from agent.config import Settings
+from agent.context import truncate_output
+from agent.factory.agents import (AgentOutcome, ProviderFactory, RunContext, change_log_path,
+                                  run_role_agent)
+from agent.factory.checkpoints import CheckpointController
+from agent.factory.clock import SystemClock
+from agent.factory.config import FactorySettings, resolve_role_model, resolve_test_command
+from agent.factory.debug_loop import DebugLoop, debug_scope
+from agent.factory.events import EventBus
+from agent.factory.executor import NodeResult, ParallelExecutor
+from agent.factory.graph import Node, build_static_nodes, expand_tasks
+from agent.factory.metrics import parse_pytest_summary
+from agent.factory.recorder import MetricsRecorder
+from agent.factory.report import read_changes, render_report
+from agent.factory.roles import ROLES
+from agent.factory.scheduler import Scheduler, SchedulerStuck, Status
+from agent.factory.scopes import audit_changes, audit_ignored, matches
+from agent.factory.slicing import SliceRequest, build_slice
+from agent.factory.store import RunStore, UserTouched, snapshot_hashes
+from agent.factory.testrun import TestRun
+from agent.factory.trace import build_trace
+from agent.factory.validator import (Problem, ValidationContext, format_correction, validate_review,
+                                     validate_stage, verdict_of)
+from agent.tools import ToolContext, build_tools
+from agent.workspace import Workspace
+
+EXIT = {"passed": 0}
+_TASK_LINE = re.compile(r"^(TASK-[1-9][0-9]*):\s*(.*)$", re.M)
+
+
+class TestInfraError(Exception):
+    """The test command could not be run at all (shell denied, no pytest, cancelled)."""
+    __test__ = False
+
+
+@dataclass
+class RunResult:
+    """Final outcome of a run."""
+    outcome: str
+    exit_code: int
+    run_id: str
+    run_dir: str
+    summary: dict = field(default_factory=dict)
+    report: str = ""
+    warnings: list = field(default_factory=list)
+
+
+class RunHandle:
+    """Handle on a running factory: cancel it or wait for the result."""
+
+    def __init__(self, runner: "FactoryRunner", thread: threading.Thread) -> None:
+        self._runner, self._thread = runner, thread
+
+    def cancel(self, reason: str = "cancelled") -> None:
+        """Ask the run to stop; running agents stop at their next step."""
+        self._runner.user_cancel(reason)
+
+    def wait(self, timeout: float | None = None) -> RunResult | None:
+        """Block until the run finishes (or the timeout passes) and return the result."""
+        self._thread.join(timeout)
+        return self._runner.result if not self._thread.is_alive() else None
+
+    @property
+    def done(self) -> bool:
+        """True when the run has finished."""
+        return not self._thread.is_alive()
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sha_file(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+class FactoryRunner:
+    """Runs the factory for one idea. Create it, subscribe to `bus`, then `start()` or `run()`."""
+
+    def __init__(self, workspace: Workspace, base_settings: Settings, fs: FactorySettings,
+                 provider_factory: ProviderFactory, idea: str = "", *, resume: str | None = None,
+                 confirm: Callable[[str], str] | None = None, session_allow: set | None = None,
+                 clock=None, auto_checkpoints: bool = False, stub: bool = False,
+                 user_touched: UserTouched | None = None,
+                 terminal_active: Callable[[], bool] = lambda: False,
+                 test_executor: Callable[[], TestRun] | None = None, max_steps_explicit: bool = False,
+                 config_warnings: list[str] | None = None) -> None:
+        self.workspace, self.base, self.fs = workspace, base_settings, fs
+        self.idea = idea
+        self.resumed = resume is not None
+        self.store = RunStore.open(workspace.root, resume) if resume else RunStore.create(workspace.root)
+        self._resume_status = self.store.read_status() if resume else {}
+        if resume and not idea:
+            self.idea = self._read_idea()
+        self.clock = clock or SystemClock()
+        values = secrets.secret_values(os.environ)
+        for spec in fs.roles.values():
+            env = spec.get("api_key_env")
+            if env and os.environ.get(env):
+                values.append(os.environ[env])
+        self._secret_values = values
+        self.bus = EventBus(self.store.run_id, scrub=lambda s: secrets.scrub(s, values))
+        self.cancel = threading.Event()
+        self.cancel_reason: str | None = None
+        self.recorder = MetricsRecorder()
+        self.user_touched = user_touched or UserTouched()
+        self.terminal_active = terminal_active
+        self.checkpoints = CheckpointController(self.bus, fs.checkpoints, auto_checkpoints, self.cancel, self.store)
+        self.test_executor = test_executor
+        self.session_allow = session_allow if session_allow is not None else set()
+        self.confirm = confirm or (lambda p: "no")
+        self.stub = stub
+        self.rc = RunContext(workspace, base_settings, fs, self.store, self.bus, self.recorder, provider_factory,
+                             self.cancel, self.clock, self.confirm, self.session_allow,
+                             threading.BoundedSemaphore(fs.concurrency), max_steps_explicit, stub)
+        self.warnings: list[str] = list(config_warnings or [])
+        self.result: RunResult | None = None
+        self._lock = threading.RLock()
+        self._counters: dict[str, dict[str, int]] = {"corrections": {}, "revisions": {}, "author_runs": {}}
+        self._windows: dict[str, tuple[float, dict | None]] = {}
+        self._stage_start: dict[str, float] = {}
+        self._task_notes: dict[str, list[str]] = {}
+        self._prev_docs: dict[str, dict] = {}
+        self.aborted = False
+        self.user_cancelled = False
+        self.debug_limit = False
+        self._started_at = time.time()
+        self._scheduler: Scheduler | None = None
+        self._executor: ParallelExecutor | None = None
+        self.scope_violations = 0
+
+    # ---- public API ----
+    def start(self) -> RunHandle:
+        """Run the pipeline on a coordinator thread."""
+        t = threading.Thread(target=self._main, name="factory-coordinator", daemon=True)
+        t.start()
+        return RunHandle(self, t)
+
+    def run(self) -> RunResult:
+        """Blocking run. Ctrl-C cancels cleanly and returns outcome `cancelled`."""
+        handle = self.start()
+        try:
+            while not handle.done:
+                handle.wait(0.2)
+        except KeyboardInterrupt:
+            handle.cancel("interrupted")
+            handle.wait()
+        assert self.result is not None
+        return self.result
+
+    def user_cancel(self, reason: str) -> None:
+        """Cancel on behalf of the user (Ctrl-C, IDE stop)."""
+        self.user_cancelled = True
+        self.cancel_reason = reason
+        self.cancel.set()
+
+    # ---- helpers ----
+    def _read_idea(self) -> str:
+        doc = self.store.parse("idea.md")
+        return (doc.text.split("---", 2)[-1].strip() if doc else "")[:4000]
+
+    def _counter(self, kind: str, key: str) -> int:
+        with self._lock:
+            return self._counters[kind].get(key, 0)
+
+    def _bump(self, kind: str, key: str, reset: bool = False) -> int:
+        with self._lock:
+            self._counters[kind][key] = 0 if reset else self._counters[kind].get(key, 0) + 1
+            value = self._counters[kind][key]
+        self.store.update_extras(**{kind: {key: value}})
+        return value
+
+    def _publish_graph(self) -> None:
+        sched = self._scheduler
+        if sched is None:
+            return
+        nodes = [{"id": n.id, "stage": n.stage, "role": n.role, "kind": n.kind, "deps": list(n.deps),
+                  "owns": sorted(n.owns), "status": s.value, "order": n.order} for n, s in sched.snapshot()]
+        self.bus.publish("graph_updated", nodes=nodes)
+
+    def _prev_gate(self, stage: str) -> str | None:
+        stages = list(self.fs.stages)
+        i = stages.index(stage)
+        return stages[i - 1] if i > 0 else None
+
+    # ---- main ----
+    def _main(self) -> None:
+        outcome, error = "failed", None
+        try:
+            self._setup()
+            outcome = self._execute()
+        except SchedulerStuck as exc:
+            error = f"scheduler stuck: {exc}"
+        except Exception as exc:  # noqa: BLE001
+            error = secrets.scrub(f"{type(exc).__name__}: {exc}"[:300], self._secret_values)
+        try:
+            self._finish(outcome, error)
+        except Exception as exc:  # noqa: BLE001
+            self.result = RunResult("failed", 1, self.store.run_id, str(self.store.dir), {}, f"report failed: {exc}")
+            self.bus.publish("run_finished", state="failed", outcome="failed", exit_code=1)
+
+    def _setup(self) -> None:
+        st = self.store
+        if not self.resumed:
+            st.write_runtime("idea.md", f"---\nid: idea\nstage: input\nauthor: user\nstatus: final\n---\n{self.idea}\n")
+        resolved = {r: resolve_role_model(r, self.fs, self.base, self.rc.max_steps_explicit).model for r in ROLES}
+        st.set_front(settings_hash=self.fs.settings_hash(), started=_iso_now())
+        st.update_extras(state="running")
+        if self.resumed:
+            extras = self._resume_status
+            for kind in self._counters:
+                raw = extras.get(kind)
+                if isinstance(raw, dict):
+                    self._counters[kind] = {k: int(v) for k, v in raw.items()}
+            dr = extras.get("debug_rounds")
+            if isinstance(dr, str) and dr.isdigit():
+                self._counters["author_runs"].setdefault("__debug_rounds__", int(dr))
+            st.update_extras(**{k: dict(v) for k, v in self._counters.items()})
+            st.read_test_run()
+            if extras.get("settings_hash") not in (None, self.fs.settings_hash()):
+                self.warnings.append("factory settings changed since this run started")
+        self.bus.publish("run_started", idea=self.idea[:200], stages=list(self.fs.stages),
+                         concurrency=self.fs.concurrency,
+                         models={r: m for r, m in resolved.items() if m})
+
+    def _build_scheduler(self) -> Scheduler:
+        nodes = build_static_nodes(self.fs.stages)
+        sched = Scheduler(nodes, self.fs.concurrency)
+        rows = {}
+        if self.resumed:
+            rows = {r[0]: r for r in self._resume_status.get("_rows", [])}
+        tasks_doc = self.store.parse("tasks.md")
+        design_done = rows.get("design:gate", [None] * 4)[3] == "done" if rows else False
+        if design_done and tasks_doc and "coding" in self.fs.stages:
+            self._expand(sched, tasks_doc)
+        for nid, row in rows.items():
+            try:
+                done = row[3] == "done"
+                sched.restore(nid, Status.DONE if done else Status.PENDING, int(row[4]))
+            except (KeyError, ValueError):
+                continue
+        return sched
+
+    def _expand(self, sched: Scheduler, tasks_doc) -> None:
+        entries = [e for e in tasks_doc.entries if e.type == "TASK"]
+        new = expand_tasks(entries, self.fs.stages)
+        sched.add_nodes(new)
+        sched.set_deps("coding:gate", ("coding:expanded", *[n.id for n in new]))
+
+    def _execute(self) -> str:
+        sched = self._scheduler = self._build_scheduler()
+        self._publish_graph()
+        ex = self._executor = ParallelExecutor(
+            sched, self._work, self.cancel, self.bus, self.clock, self.fs.fail_fast,
+            after_done=self._after_done, on_change=self.store.set_snapshot,
+            scrub=lambda s: secrets.scrub(s, self._secret_values))
+        ex.run()
+        if self.aborted:
+            return "aborted"
+        if self.user_cancelled:
+            return "cancelled"
+        if self.debug_limit:
+            return "debug_limit"
+        bad = [n.id for n, s in sched.snapshot() if s in (Status.FAILED, Status.SKIPPED, Status.CANCELLED)]
+        last = self.store.last_test_run
+        if bad:
+            return "stage_failed"
+        if "debugging" not in self.fs.stages and last is not None and not last.passed:
+            return "stage_failed"
+        return "passed"
+
+    def _after_done(self, node: Node, res: NodeResult, sched: Scheduler) -> None:
+        if node.kind == "gate":
+            self._write_trace()
+            self._stage_done(node.stage, "done")
+        if node.id == "design:gate" and "coding" in self.fs.stages:
+            doc = self.store.parse("tasks.md")
+            if doc is not None:
+                self._expand(sched, doc)
+                self._publish_graph()
+
+    def _write_trace(self) -> None:
+        try:
+            self.store.write_runtime("trace.md", build_trace(self.store.parse_all()))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _stage_done(self, stage: str, status: str) -> None:
+        start = self._stage_start.get(stage)
+        if start is not None:
+            self.recorder.record_stage(stage, time.monotonic() - start)
+        self.bus.publish("stage_finished", stage=stage, status=status,
+                         revisions=self._counter("revisions", stage), corrections=self._counter("corrections", stage))
+
+    # ---- node dispatch ----
+    def _work(self, node: Node) -> NodeResult:
+        stage = node.stage
+        with self._lock:
+            first = stage not in self._windows
+            if first:
+                self._stage_start[stage] = time.monotonic()
+                self._windows[stage] = (time.monotonic(), snapshot_hashes(
+                    self.workspace.root, audit_ignored, self.fs.snapshot_max_files, self.fs.snapshot_max_seconds))
+        if first:
+            self.bus.publish("stage_started", stage=stage)
+        nid = node.id
+        try:
+            if nid in ("requirements", "design", "testing:author", "documentation:draft", "documentation:final") \
+                    or nid.startswith("TASK-"):
+                res = self._run_author(node)
+            elif nid == "requirements:gate":
+                res = self._single_gate("requirements", "requirements")
+            elif nid == "design:gate":
+                res = self._single_gate("design", "design")
+            elif nid == "testing:check":
+                res = self._testing_check()
+            elif nid == "testing:run":
+                res = self._testing_run()
+            elif nid == "testing:gate":
+                res = self._single_gate("testing", "testing:author")
+            elif nid == "coding:gate":
+                res = self._coding_gate()
+            elif nid == "debugging:loop":
+                res = self._debug_loop()
+            elif nid == "debugging:gate":
+                res = self._debugging_gate()
+            elif nid == "documentation:gate":
+                res = self._single_gate("documentation", "documentation:final")
+            else:
+                res = NodeResult(False, f"unknown node {nid}")
+        except TestInfraError as exc:
+            res = NodeResult(False, str(exc))
+        if not res.ok and node.kind == "gate" and res.error != "cancelled":
+            self._stage_done(stage, "failed")
+        return res
+
+    # ---- authoring ----
+    def _request_for(self, node_id: str) -> tuple[str, str, str, tuple, str]:
+        """Return (role, task line, ground-truth slice, owned paths, stage) for an author node."""
+        docs = self.store.parse_all()
+        budget = self.fs.slice_max_chars
+        if node_id == "requirements":
+            text = self.store.read("idea.md") or self.idea
+            body = text.split("---", 2)[-1].strip()
+            s = build_slice(SliceRequest("analyst", idea=body), docs, None, budget)
+            return "Analyst", "Write spec.md and the requirements handoff from the idea.", s.text, (), "requirements"
+        if node_id == "design":
+            s = build_slice(SliceRequest("architect"), docs, self.store.read_handoff("requirements"), budget)
+            return "Architect", "Write design.md, tasks.md and the design handoff.", s.text, (), "design"
+        if node_id == "testing:author":
+            s = build_slice(SliceRequest("tester"), docs, self.store.read_handoff("design"), budget)
+            return "Tester", "Write the tests under tests/, tests.md and the testing handoff.", s.text, (), "testing"
+        if node_id in ("documentation:draft", "documentation:final"):
+            kind = "writer_draft" if node_id.endswith("draft") else "writer_final"
+            s = build_slice(SliceRequest(kind), docs, self.store.read_handoff("design"), budget)
+            line = ("Draft the user documentation under docs/." if kind == "writer_draft" else
+                    "Finalize docs/, README.md, docs.md and the documentation handoff.")
+            return "Writer", line, s.text, (), "documentation"
+        if node_id.startswith("TASK-"):
+            tasks = docs.get("tasks.md")
+            entry = tasks.entry(node_id) if tasks else None
+            owns = tuple(entry.list_field("owns")) if entry else ()
+            s = build_slice(SliceRequest("coding", (node_id,)), docs, self.store.read_handoff("design"), budget)
+            return "Developer", f"Implement {node_id}: {entry.title if entry else ''}.", s.text, owns, "coding"
+        raise KeyError(node_id)
+
+    def _run_author(self, node: Node, extra: str = "") -> NodeResult:
+        nid = node.id
+        role, line, text, owns, stage = self._request_for(nid)
+        notes = self._task_notes.pop(nid, []) if nid.startswith("TASK-") else []
+        if nid.startswith("TASK-") and self._counter("author_runs", nid) > 0 and not notes and not extra:
+            notes = ["Upstream work was redone; re-check your files against it."]
+        if notes:
+            extra = (extra + "\n" if extra else "") + "\n".join(notes)
+        out = self._agent(role, nid, line, text, owns, stage, extra)
+        if out.ok and self.fs.git_commits and nid.startswith("TASK-") and owns:
+            self._commit(owns, nid, role)
+        return NodeResult(out.ok, out.error)
+
+    def _agent(self, role: str, node_id: str, line: str, text: str, owns: tuple, stage: str,
+               extra: str = "") -> AgentOutcome:
+        n = self._bump("author_runs", node_id)
+        self.bus.publish("agent_started", role=role, task_id=node_id, stage=stage, run=n)
+        out = run_role_agent(self.rc, role, node_id, line, text, owns, stage, n, extra)
+        self.bus.publish("agent_finished", role=role, task_id=node_id, stage=stage, ok=out.ok, outcome=out.outcome)
+        return out
+
+    def _commit(self, owns: tuple, node_id: str, role: str) -> None:
+        from agent.factory.gitlock import GitGuard
+        files = [p for p in owns if not p.endswith("/") and (self.workspace.root / p).exists()]
+        if files:
+            GitGuard(self.workspace.root, True, self.bus).commit(files, node_id, role)
+
+    # ---- validation helpers ----
+    def _vctx(self) -> ValidationContext:
+        docs = self.store.parse_all()
+        sizes: dict[str, int | None] = {}
+        counts: dict[str, int] = {}
+        tasks = docs.get("tasks.md")
+        rows = self.store.snapshot_copy()
+        skipped = frozenset(n.id for n, s, *_ in rows if getattr(s, "value", s) in ("skipped", "failed"))
+        done = frozenset(n.id for n, s, *_ in rows if getattr(s, "value", s) == "done" and n.id.startswith("TASK-"))
+        for t in (tasks.entries if tasks else []):
+            if t.type != "TASK":
+                continue
+            counts[t.id] = self._change_count(t.id)
+            for p in t.list_field("owns"):
+                try:
+                    real = self.workspace.resolve(p)
+                    sizes[p] = real.stat().st_size if real.is_file() else None
+                except Exception:  # noqa: BLE001
+                    sizes[p] = None
+        return ValidationContext(sizes, counts, skipped, done, self.fs.max_tasks)
+
+    def _change_count(self, node_id: str) -> int:
+        try:
+            lines = change_log_path(self.store, node_id).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0
+        start = max((i for i, ln in enumerate(lines) if ln.startswith("# task ")), default=-1)
+        return sum(1 for ln in lines[start + 1:] if ln and not ln.startswith("#"))
+
+    def _validate(self, stage: str) -> list[Problem]:
+        docs = self.store.parse_all()
+        problems = validate_stage(stage, docs, self._prev_docs.get(stage), self._vctx())
+        self.bus.publish("validation", stage=stage, ok=not problems,
+                         problems=[f"{p.code} {p.file} {p.id or '-'}: {p.message}" for p in problems[:20]])
+        return problems
+
+    # ---- shell/file audit ----
+    def _audit(self, stage: str) -> str | None:
+        """Return an error string when the stage window shows out-of-scope writes."""
+        problems: list[str] = []
+        tampered = self.store.audit_run_dir()
+        if tampered:
+            problems += [f".factory/{self.store.run_id}/{p}" for p in tampered]
+        start, before = self._windows.get(stage, (time.monotonic(), None))
+        after = snapshot_hashes(self.workspace.root, audit_ignored, self.fs.snapshot_max_files,
+                                self.fs.snapshot_max_seconds) if before is not None else None
+        if before is None or after is None:
+            self.bus.publish("warning", message="file audit skipped: snapshot limit", stage=stage)
+        else:
+            patterns = [p for pats in self.rc.scopes_in_window(start, time.monotonic()) for p in pats]
+            ignore = self._gitignore()
+            lenient_stage = stage in ("testing", "debugging")
+            res = audit_changes(
+                before, after,
+                lambda p: p.startswith(".factory/") or matches(patterns, p) or self.user_touched.contains(p),
+                lambda p: lenient_stage or ignore(p))
+            if res.warnings:
+                self.bus.publish("warning", stage=stage, via="test-run",
+                                 message="files created outside role scopes: " + ", ".join(res.warnings[:10]))
+                self.warnings.append("files created outside role scopes: " + ", ".join(res.warnings[:10]))
+            if res.violations and self.terminal_active():
+                self.bus.publish("warning", stage=stage, via="terminal-possible",
+                                 message="possible out-of-scope writes (terminal was open): " + ", ".join(res.violations[:10]))
+                self.warnings.append("possible out-of-scope writes while a terminal was open: " + ", ".join(res.violations[:10]))
+            else:
+                problems += res.violations
+        if problems:
+            self.scope_violations += len(problems)
+            self.bus.publish("scope_violation", stage=stage, path=", ".join(problems[:10]), tool="run_shell", via="shell")
+            return "scope violation by shell or tampering: " + ", ".join(problems[:10])
+        return None
+
+    def _gitignore(self) -> Callable[[str], bool]:
+        try:
+            lines = (self.workspace.root / ".gitignore").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return lambda p: False
+        pats = [ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")]
+        import fnmatch
+
+        def ignored(path: str) -> bool:
+            parts = path.split("/")
+            for pat in pats:
+                if pat.endswith("/") and pat[:-1] in parts[:-1]:
+                    return True
+                if pat.startswith("/") and (path == pat[1:] or path.startswith(pat[1:].rstrip("/") + "/")):
+                    return True
+                if fnmatch.fnmatch(parts[-1], pat) or pat in parts:
+                    return True
+            return False
+        return ignored
+
+    # ---- review and gates ----
+    def _review(self, stage: str, extra_slice: str = "") -> tuple[str | None, str]:
+        correction = ""
+        for _ in range(self.fs.max_corrections + 1):
+            if self.cancel.is_set():
+                return None, "cancelled"
+            docs = self.store.parse_all()
+            text = build_slice(SliceRequest("reviewer", stage=stage), docs, None, self.fs.slice_max_chars).text
+            if extra_slice:
+                text += "\n\n" + extra_slice
+            n = self._counter("author_runs", f"{stage}:review") + 1
+            out = self._agent("Reviewer", f"{stage}:review",
+                              f"Review the {stage} stage and write reviews/{stage}.md.", text, (), stage, correction)
+            doc = self.store.parse(f"reviews/{stage}.md")
+            problems = validate_review(doc, f"reviews/{stage}.md") if out.ok else [
+                Problem("bad_verdict", f"reviews/{stage}.md", None, None, out.error or "review failed")]
+            if not problems:
+                verdict = verdict_of(doc)
+                notes = doc.text.split("## Notes", 1)[-1].strip()
+                self.bus.publish("review", stage=stage, verdict=verdict, notes=notes[:1000])
+                return verdict, notes
+            if out.outcome == "cancelled":
+                return None, "cancelled"
+            correction = format_correction(problems, f"reviews/{stage}.md")
+        return None, "reviewer produced no valid verdict"
+
+    def _checkpoint(self, stage: str, artifacts: list[str]) -> Any:
+        force = bool(self.fs.pause_on_unknown.get(stage)) and bool(self.store.open_unknowns())
+        can_reject = self._counter("revisions", stage) < self.fs.max_revisions
+        decision = self.checkpoints.request(stage, artifacts, f"{stage} is ready for approval", can_reject, force)
+        if decision.action == "approve" and force and decision.note:
+            self.store.answer_unknowns(decision.note)
+        return decision
+
+    def _abort(self) -> NodeResult:
+        if self.user_cancelled:
+            return NodeResult(False, "cancelled")
+        self.aborted = True
+        self.cancel_reason = "aborted at checkpoint"
+        self.cancel.set()
+        return NodeResult(False, "aborted")
+
+    def _artifacts(self, stage: str) -> list[str]:
+        return {"requirements": ["spec.md"], "design": ["design.md", "tasks.md"], "testing": ["tests.md"],
+                "documentation": ["docs.md"]}.get(stage, [])
+
+    def _single_gate(self, stage: str, author_id: str) -> NodeResult:
+        artifacts = self._artifacts(stage)
+        if stage == "testing":
+            digest = _sha_file(self.store.dir / "tests.md")
+            if digest and self.store.approved_hash.get("testing") == digest:
+                return NodeResult(True)
+        reran = False
+        extra = ""
+        while True:
+            if self.cancel.is_set():
+                return NodeResult(False, "cancelled")
+            problems = self._validate(stage)
+            violation = self._audit(stage)
+            if violation:
+                return NodeResult(False, violation)
+            if problems:
+                if self._counter("corrections", stage) < self.fs.max_corrections:
+                    self._bump("corrections", stage)
+                    extra = format_correction(problems, ", ".join(artifacts))
+                    reran = self._rerun_author(stage, author_id, artifacts, extra) or reran
+                    continue
+                return NodeResult(False, "validation failed: " + "; ".join(
+                    f"{p.code} {p.id or p.file}" for p in problems[:5]))
+            verdict, notes = self._review(stage)
+            if verdict is None:
+                return NodeResult(False, notes)
+            if verdict == "revise":
+                if self._counter("revisions", stage) < self.fs.max_revisions:
+                    self._bump("revisions", stage)
+                    self._bump("corrections", stage, reset=True)
+                    reran = self._rerun_author(stage, author_id, artifacts, "Reviewer notes: " + notes) or reran
+                    continue
+                return NodeResult(False, "reviewer asked for changes beyond the revision limit")
+            decision = self._checkpoint(stage, artifacts)
+            if decision.action == "abort":
+                return self._abort()
+            if decision.action == "reject":
+                self._bump("revisions", stage)
+                self._bump("corrections", stage, reset=True)
+                reran = self._rerun_author(stage, author_id, artifacts, "Human notes: " + decision.note) or reran
+                continue
+            break
+        if stage == "testing":
+            digest = _sha_file(self.store.dir / "tests.md")
+            if digest:
+                self.store.approved_hash["testing"] = digest
+        self._prev_docs.pop(stage, None)
+        if reran and stage == "testing":
+            return NodeResult(True, rerun=("testing:run",))
+        return NodeResult(True)
+
+    def _rerun_author(self, stage: str, author_id: str, artifacts: list[str], extra: str) -> bool:
+        self._prev_docs[stage] = self.store.parse_all()
+        for name in artifacts:
+            self.store.save_history(name)
+        role, line, text, owns, st = self._request_for(author_id)
+        out = self._agent(role, author_id, line, text, owns, st, extra)
+        return out.ok
+
+    # ---- testing ----
+    def _testing_check(self) -> NodeResult:
+        while True:
+            if self.cancel.is_set():
+                return NodeResult(False, "cancelled")
+            problems = self._validate("testing")
+            if not problems:
+                return NodeResult(True)
+            if self._counter("corrections", "testing") >= self.fs.max_corrections:
+                return NodeResult(False, "validation failed: " + "; ".join(f"{p.code} {p.id or p.file}" for p in problems[:5]))
+            self._bump("corrections", "testing")
+            self._rerun_author("testing", "testing:author", ["tests.md"], format_correction(problems, "tests.md"))
+
+    def _command(self) -> str:
+        doc = self.store.parse("tests.md")
+        front = doc.front.get("test_command") if doc else None
+        value = self.fs.test_command or (front if isinstance(front, str) else None)
+        cmd, warns = resolve_test_command(value, self.fs.test_command_prefixes)
+        for w in warns:
+            self.bus.publish("warning", message=w, stage="testing")
+        return cmd
+
+    def _execute_tests(self) -> TestRun:
+        if self.test_executor is not None:
+            return self.test_executor()
+        cmd = self._command()
+        if "-m pytest" in cmd:
+            try:
+                ok = subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True, timeout=10).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+            if not ok:
+                raise TestInfraError(f"pytest is not installed in {sys.executable}; pip install -e '.[dev]'")
+        from agent.permissions import PermissionGate
+        tool = build_tools()["run_shell"]
+        gate = PermissionGate(self.base, self.confirm, self.session_allow, self.workspace)
+        allowed, message = gate.check(tool, {"command": cmd, "reason": "run the project tests"})
+        if not allowed:
+            raise TestInfraError("shell is denied; tests cannot run" if "denied" in message else message)
+        res = tool.run({"command": cmd}, ToolContext(self.workspace, self.base, cancel=self.cancel))
+        if res.content == "ERROR: cancelled":
+            raise TestInfraError("cancelled")
+        m = re.match(r"exit_code: (-?\d+)", res.content)
+        code = int(m.group(1)) if m and res.ok else None
+        out = truncate_output(res.content, self.fs.debug_output_chars)
+        counts = parse_pytest_summary(res.content)
+        passed_n, failed_n = (counts[0], counts[1] + counts[2]) if counts else (None, None)
+        total = (counts[0] + counts[1] + counts[2]) if counts else None
+        return TestRun(code == 0, code, out, total, failed_n, passed_n, cmd)
+
+    def _execute_and_store(self) -> TestRun:
+        run = self._execute_tests()
+        self.store.write_test_run(run)
+        self.recorder.record_test(run)
+        rate = (run.passed_n / run.total) if run.total else None
+        self.store.update_extras(last_test_exit="none" if run.exit_code is None else run.exit_code,
+                                last_test_pass_rate="unknown" if rate is None else round(rate, 3))
+        self.bus.publish("test_run", passed=run.passed, exit_code=run.exit_code, total=run.total,
+                         failed=run.failed_n, pass_rate=rate)
+        return run
+
+    def _testing_run(self) -> NodeResult:
+        self.store.clear_test_run()
+        self._execute_and_store()
+        return NodeResult(True)
+
+    # ---- coding ----
+    def _coding_gate(self) -> NodeResult:
+        cap = self.fs.max_corrections
+        problems = self._validate("coding")
+        violation = self._audit("coding")
+        if violation:
+            return NodeResult(False, violation)
+        if problems:
+            ids = sorted({p.id for p in problems if p.id})
+            if self._counter("corrections", "coding") < cap and ids:
+                self._bump("corrections", "coding")
+                for p in problems:
+                    if p.id:
+                        self._task_notes.setdefault(p.id, []).append(format_correction([p], "your owned files"))
+                return NodeResult(True, rerun=tuple(ids))
+            return NodeResult(False, "validation failed: " + "; ".join(f"{p.code} {p.id}" for p in problems[:5]))
+        summary = self._change_summary()
+        verdict, notes = self._review("coding", summary)
+        if verdict is None:
+            return NodeResult(False, notes)
+        all_tasks = self._task_ids()
+        if verdict == "revise":
+            if self._counter("revisions", "coding") >= self.fs.max_revisions:
+                return NodeResult(False, "reviewer asked for changes beyond the revision limit")
+            self._bump("revisions", "coding")
+            return self._redo(notes, "Reviewer notes", all_tasks)
+        decision = self._checkpoint("coding", ["tasks.md"])
+        if decision.action == "abort":
+            return self._abort()
+        if decision.action == "reject":
+            self._bump("revisions", "coding")
+            return self._redo(decision.note, "Human notes", all_tasks)
+        self.store.write_handoff("coding", summary)
+        return NodeResult(True)
+
+    def _redo(self, notes: str, label: str, all_tasks: list[str]) -> NodeResult:
+        named = _TASK_LINE.findall(notes)
+        ids = sorted({t for t, _ in named if t in all_tasks}) or all_tasks
+        for tid in ids:
+            mine = [txt for t, txt in named if t == tid] or [notes]
+            self._task_notes.setdefault(tid, []).extend(f"{label}: {m}" for m in mine)
+        return NodeResult(True, rerun=tuple(ids))
+
+    def _task_ids(self) -> list[str]:
+        doc = self.store.parse("tasks.md")
+        return [e.id for e in doc.entries if e.type == "TASK"] if doc else []
+
+    def _change_summary(self) -> str:
+        lines = []
+        for c in read_changes(self.store.dir / "changes"):
+            if c["role"] == "Developer":
+                lines.append(f"{c['task_id']}: {c['action']} {c['path']} ({c['reason']})")
+        return "Changed files:\n" + "\n".join(lines[:60]) if lines else "Changed files: none"
+
+    # ---- debugging ----
+    def _debug_loop(self) -> NodeResult:
+        initial = self.store.last_test_run or self.store.read_test_run()
+        if initial is None:
+            return NodeResult(False, "no test result to debug")
+        start = self._counters["author_runs"].get("__debug_rounds__", 0)
+
+        def run_debugger(rnd: int, last: TestRun) -> bool:
+            docs = self.store.parse_all()
+            task_ids, owns = debug_scope(last.output, docs)
+            s = build_slice(SliceRequest("debug", tuple(task_ids)), docs, self.store.read_handoff("coding"),
+                            self.fs.slice_max_chars)
+            text = s.text + "\n\nFailing test output:\n" + truncate_output(last.output, self.fs.debug_output_chars)
+            self.store.update_extras(debug_rounds=rnd)
+            out = self._agent("Debugger", f"DEBUG-{rnd}", f"Debug round {rnd}: make the failing tests pass.",
+                              text, tuple(owns), "debugging")
+            return out.ok
+
+        loop = DebugLoop(initial, self._execute_and_store, run_debugger, self.fs.debug_max_rounds,
+                         lambda t, d: self.bus.publish(t, stage="debugging", **d), start,
+                         self.cancel.is_set)
+        res = loop.run()
+        self.recorder.record_debug(res.rounds, res.outcome)
+        self.store.update_extras(debug_rounds=res.rounds)
+        if res.outcome == "passed":
+            return NodeResult(True)
+        if res.outcome == "debug_limit":
+            self.debug_limit = True
+            return NodeResult(False, f"tests still failing after {res.rounds} debug rounds")
+        return NodeResult(False, "cancelled" if res.outcome == "cancelled" else "the debugger failed")
+
+    def _debugging_gate(self) -> NodeResult:
+        violation = self._audit("debugging")
+        if violation:
+            return NodeResult(False, violation)
+        verdict, notes = self._review("debugging", "Final test output:\n" + (
+            self.store.last_test_run.output[-1500:] if self.store.last_test_run else "none"))
+        self.store.write_handoff("debugging", f"debug rounds: {self.recorder.debug_rounds}; "
+                                 f"tests {'pass' if self.store.last_test_run and self.store.last_test_run.passed else 'fail'}")
+        return NodeResult(True)
+
+    # ---- finish ----
+    def _finish(self, outcome: str, error: str | None) -> None:
+        st = self.store
+        sched = self._scheduler
+        failed = [n.id for n, s in sched.snapshot() if s == Status.FAILED] if sched else []
+        skipped = [n.id for n, s in sched.snapshot() if s in (Status.SKIPPED, Status.CANCELLED)] if sched else []
+        if error:
+            self.warnings.append(error)
+        for n, s in (sched.snapshot() if sched else []):
+            if s == Status.FAILED and self._executor and n.id in self._executor.results:
+                err = self._executor.results[n.id].error
+                if err:
+                    self.warnings.append(f"{n.id} failed: {err}")
+        exit_code = 0 if outcome == "passed" else 1
+        ended = _iso_now()
+        changes = read_changes(st.dir / "changes")
+        extras = st.extras()
+        last = st.last_test_run
+        summary = self.recorder.finish(
+            run_id=st.run_id, idea=self.idea[:200], outcome=outcome, exit_code=exit_code,
+            started=datetime.fromtimestamp(self._started_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            ended=ended, wall_seconds=time.time() - self._started_at, debug_max_rounds=self.fs.debug_max_rounds,
+            failed_tasks=failed, skipped_tasks=skipped, corrections=extras.get("corrections", {}),
+            revisions=extras.get("revisions", {}), unresolved_unknowns=[u[0] for u in st.open_unknowns()],
+            resumed=self.resumed, scope_violations=self.scope_violations, changes=changes)
+        data = summary.to_dict()
+        import json
+        st.write_runtime("summary.json", json.dumps(data, indent=2) + "\n")
+        st.write_runtime("summary.md", summary.render_md())
+        st.update_extras(state=outcome)
+        self._write_trace()
+        self._project_log(changes)
+        report = render_report(data, self.warnings, last.output if last and not last.passed else "", str(st.dir))
+        self.result = RunResult(outcome, exit_code, st.run_id, str(st.dir), data, report, list(self.warnings))
+        self.bus.publish("metrics", totals=self.recorder.totals())
+        self.bus.publish("run_finished", state=outcome, outcome=outcome, exit_code=exit_code,
+                         summary_path=str(st.dir / "summary.json"))
+
+    def _project_log(self, changes: list[dict]) -> None:
+        try:
+            log = ChangeLog(self.workspace)
+            log.begin_task(f"factory: {self.idea[:60]}")
+            last: dict[str, str] = {}
+            for c in changes:
+                last[c["path"]] = c["reason"]
+                log.record(c["action"], c["path"], c["reason"])
+            log.end_task(None, "done")
+        except Exception:  # noqa: BLE001
+            pass

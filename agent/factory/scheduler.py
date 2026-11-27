@@ -195,6 +195,11 @@ class Scheduler:
                     st == Status.RUNNING and self._nodes[i].kind == "gate"):
                 self._status[i] = Status.PENDING
 
+    def restore(self, node_id: str, status: Status, attempts: int = 0) -> None:
+        """Resume support: set a node's status directly (RUNNING is never restored)."""
+        self._status[node_id] = Status.PENDING if status == Status.RUNNING else status
+        self._attempts[node_id] = attempts
+
     def cancel_all(self) -> list[str]:
         """PENDING -> CANCELLED. Running nodes are left for the executor."""
         out = []

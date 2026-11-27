@@ -156,6 +156,10 @@ class RunStore:
         store = cls(workspace_root, run_id)
         if not store.dir.is_dir():
             raise FileNotFoundError("no such run")
+        for f in store.dir.rglob("*"):  # trust what is on disk when a run is resumed
+            rel = f.relative_to(store.dir).as_posix()
+            if f.is_file() and rel != "status.md" and ".tmp." not in f.name and not rel.startswith("changes/"):
+                store._expected[rel] = _sha(f.read_bytes())
         return store
 
     # ---- helpers ----
