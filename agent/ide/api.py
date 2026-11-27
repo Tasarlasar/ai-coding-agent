@@ -14,6 +14,7 @@ from agent.ide.chat import ChatSession, PermissionBroker
 from agent.ide.factory_bridge import FactoryService
 from agent.ide.hub import WsHub
 from agent.ide.settings_api import SettingsService
+from agent.ide.terminal import TerminalManager
 from agent.ide.files import FileError, FileService
 from agent.ide.security import read_json, MAX_FILE_BODY
 from agent.ide.watcher import Watcher
@@ -50,7 +51,7 @@ class Services:
         self.factory = FactoryService(self)
         self.files.on_user_change = self.factory.note_user_change
         self.changes.on_change = self._change_recorded
-        self.terminal = None  # set by the terminal module (B4)
+        self.terminal = TerminalManager(self)
 
     def _change_recorded(self, rec) -> None:
         self.hub.publish_ide("change_recorded", id=rec.id, path=rec.path, role=rec.role)
@@ -82,8 +83,8 @@ class Services:
         """Stop background work before the server closes."""
         self.broker.deny_all()
         self.chat.stop()
-        self.terminals_close_all()
         loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self.terminals_close_all)
         await loop.run_in_executor(None, self.factory.close)
         await loop.run_in_executor(None, self.chat.join)
         await self.hub.close()
@@ -219,6 +220,7 @@ def register(app: web.Application, server: "IdeServer") -> None:
 
     app.router.add_get("/", index)
     app.router.add_get("/ws", svc.hub.handler)
+    app.router.add_get("/ws/terminal", svc.terminal.handler)
     app.router.add_get("/api/settings", settings_get)
     app.router.add_put("/api/settings", settings_put)
     app.router.add_post("/api/settings/api_key", settings_key)

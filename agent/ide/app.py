@@ -55,7 +55,7 @@ class IdeServer:
 
     async def start(self, port: int = 0) -> tuple[str, int]:
         """Bind 127.0.0.1:port and return the actual address."""
-        self._runner = web.AppRunner(self.app, access_log=None)
+        self._runner = web.AppRunner(self.app, access_log=None, shutdown_timeout=5.0)
         await self._runner.setup()
         site = web.TCPSite(self._runner, host=HOST, port=port)
         await site.start()

@@ -120,7 +120,7 @@ class WsHub:
 
     # ---- websocket endpoint ----
     async def handler(self, request: web.Request) -> web.StreamResponse:
-        ws = web.WebSocketResponse(max_msg_size=MAX_WS_BYTES, heartbeat=20)
+        ws = web.WebSocketResponse(max_msg_size=MAX_WS_BYTES, heartbeat=20, timeout=2.0)
         await ws.prepare(request)
         conn = Conn(ws)
         self.conns.add(conn)

@@ -87,6 +87,7 @@ class FactoryService:
             self.svc.activity.release()
             raise
         self.runner = runner
+        self.svc.terminal.mark_run_start()
         runner.bus.subscribe(lambda ev: self.svc.hub.publish_event(ev.to_json()))
         self.handle = runner.start()
         handle = self.handle
