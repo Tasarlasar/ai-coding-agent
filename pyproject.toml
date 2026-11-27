@@ -22,12 +22,15 @@ classifiers = [
     "Topic :: Software Development",
 ]
 requires-python = ">=3.10"
-dependencies = ["litellm>=1.109.1,<2"]
+dependencies = ["litellm>=1.109.1,<2", "aiohttp>=3.9"]
 [project.optional-dependencies]
 dev = ["pytest"]
 [project.scripts]
 agent = "agent.cli:main"
 [tool.setuptools]
-packages = ["agent", "agent.providers", "agent.factory"]
+packages = ["agent", "agent.providers", "agent.factory", "agent.ide"]
+
+[tool.setuptools.package-data]
+"agent.ide" = ["static/*.html", "static/css/*", "static/js/*", "static/vendor/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
