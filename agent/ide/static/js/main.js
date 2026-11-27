@@ -8,6 +8,7 @@ import { activate, activeTab, editorApi, onFsChanged, renderTabs, saveActive } f
 import { explorerApi } from './explorer.js';
 import { applySnapshot, mountFactorySide, onFactoryEvent, renderFactoryView, unmountFactorySide } from './factory.js';
 import { openPalette } from './palette.js';
+import { recordedToast, waitingToast } from './review.js';
 import { onPermissionRequest, onPermissionResolved, restorePermissions } from './permissions.js';
 import { showSettings } from './settings.js';
 import { installShortcuts } from './shortcuts.js';
@@ -33,7 +34,7 @@ function setConn(status) {
 function onIdeEvent(ev) {
   const d = ev.data || {};
   if (ev.type === 'fs_changed') { explorerApi.refresh(); onFsChanged(d.paths || []); }
-  else if (ev.type === 'change_recorded') { refreshChanges(); toast(`Agent changed ${d.path}. Review it in the Changes panel.`, 'info', 4000); }
+  else if (ev.type === 'change_recorded') { refreshChanges(); const t = recordedToast(d); if (t) toast(t, 'info', 4000); }
   else if (ev.type === 'permission_request') onPermissionRequest(d);
   else if (ev.type === 'permission_resolved') onPermissionResolved(d);
 }
@@ -42,7 +43,10 @@ function onEvent(ev) {
   if (ev.run_id.startsWith('chat-')) onChatEvent(ev);
   else if (ev.run_id === 'ide') onIdeEvent(ev);
   else onFactoryEvent(ev);
-  if (ev.type === 'run_finished' || ev.type === 'done') api.usage().then((u) => store.set({ usage: u })).catch(() => {});
+  if (ev.type === 'run_finished' || ev.type === 'done') {
+    api.usage().then((u) => store.set({ usage: u })).catch(() => {});
+    refreshChanges().then(() => { const t = waitingToast(store.get().changes); if (t) toast(t, 'info', 6000); });
+  }
 }
 
 function onSnapshot(snap) {

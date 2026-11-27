@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { $, clear, confirmBox, fmtTokens, h, toast } from './dom.js';
 import { openFile } from './editor.js';
 import { drawGraph } from './graph.js';
+import { normalizeMode } from './review.js';
 import { app, store } from './store.js';
 
 const STAGE_FILES = { requirements: ['spec.md'], design: ['design.md', 'tasks.md'], testing: ['tests.md'], documentation: ['docs.md'] };
@@ -81,7 +82,7 @@ function scheduleRender() {
 
 async function start() {
   try {
-    await app.ws.send('factory.start', { idea, concurrency: opts.concurrency, debug_rounds: opts.debug_rounds, yes_checkpoints: opts.yes });
+    await app.ws.send('factory.start', { idea, concurrency: opts.concurrency, debug_rounds: opts.debug_rounds, yes_checkpoints: opts.yes, review_mode: store.get().reviewMode });
   } catch (e) { toast(e.code === 'busy' ? 'Another task is running. Stop it first.' : e.message, 'error'); }
 }
 
@@ -125,6 +126,10 @@ export function renderFactoryView() {
       h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' },
         h('label', { text: 'parallel agents ' }, h('input', { type: 'number', min: 1, max: 8, value: opts.concurrency, style: 'width:60px', onchange: (e) => { opts.concurrency = Number(e.target.value); } })),
         h('label', { text: 'debug rounds ' }, h('input', { type: 'number', min: 1, max: 20, value: opts.debug_rounds, style: 'width:60px', onchange: (e) => { opts.debug_rounds = Number(e.target.value); } })),
+        h('label', { text: 'review ', title: 'Supervised: file changes wait in the Changes panel for accept/reject. Auto: applied and listed.' },
+          h('select', { id: 'factory-review', onchange: (e) => store.set({ reviewMode: normalizeMode(e.target.value) }) },
+            h('option', { value: 'supervised', text: 'Supervised', selected: store.get().reviewMode === 'supervised' }),
+            h('option', { value: 'auto', text: 'Auto', selected: store.get().reviewMode === 'auto' }))),
         h('label', {}, h('input', { type: 'checkbox', checked: opts.yes, onchange: (e) => { opts.yes = e.target.checked; } }), ' auto-approve checkpoints'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'primary', id: 'factory-start', text: 'Start run', disabled: busy || !idea.trim(), onclick: start }),

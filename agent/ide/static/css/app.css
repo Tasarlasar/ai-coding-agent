@@ -100,7 +100,8 @@ table.t { border-collapse: collapse; width: 100%; } table.t th, table.t td { tex
 .legend span { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 12px; vertical-align: middle; }
 .hunk { border: 1px solid var(--border); border-radius: 6px; margin: 6px 0; } .hunk-head { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--bg3); }
 .hunk pre { margin: 0; padding: 4px 8px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; } .hunk .del { color: var(--err); } .hunk .add { color: var(--ok); }
-.diff-wrap { display: flex; flex-direction: column; height: 100%; gap: 8px; } .diff-editor { flex: 1; min-height: 220px; border: 1px solid var(--border); }
+.diff-wrap { display: flex; flex-direction: column; height: 100%; gap: 8px; } .diff-hunks { max-height: 40%; overflow: auto; } .changes-head { padding: 6px 10px; background: var(--bg3); border-bottom: 1px solid var(--border); }
+.diff-editor { flex: 1; min-height: 220px; border: 1px solid var(--border); }
 .log { font-family: var(--mono); font-size: 11px; max-height: 180px; overflow: auto; background: var(--bg3); border-radius: 6px; padding: 6px 8px; }
 .legend .s-pending { background: #6b7079; } .legend .s-running { background: var(--run); animation: none; } .legend .s-done { background: var(--ok); }
 .legend .s-failed { background: var(--err); } .legend .s-skipped { background: #4a4d54; } .legend .s-awaiting { background: var(--warn); }

@@ -44,6 +44,7 @@ export const api = {
   remove: (path) => request('DELETE', '/api/fs' + q({ path })),
   changes: () => request('GET', '/api/changes'),
   change: (id) => request('GET', `/api/changes/${id}`),
+  acceptAll: (ids) => request('POST', '/api/changes/accept_all', ids ? { ids } : {}),
   decide: (id, decisions) => request('POST', `/api/changes/${id}/hunks`, { decisions }),
   settings: () => request('GET', '/api/settings'),
   saveSetting: (scope, key, value) => request('PUT', '/api/settings', { scope, key, value }),

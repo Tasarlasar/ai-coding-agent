@@ -20,6 +20,7 @@ export const store = createStore({
   active: null,
   usage: { context_tokens: null, context_budget: null, run_tokens: null },
   changes: [],
+  reviewMode: 'supervised', // shared by the chat selector and the factory start form
   settings: null,
   factory: {
     runId: null, state: 'idle', stages: [], nodes: [], checkpoints: [], debug: { round: 0, max: 5 },

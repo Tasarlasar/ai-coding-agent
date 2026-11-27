@@ -1,5 +1,6 @@
 // Agent chat panel: streams steps, tool calls, results and answers of a single-agent task.
 import { $, clear, h, toast } from './dom.js';
+import { normalizeMode } from './review.js';
 import { app, store } from './store.js';
 
 let log, input, sendBtn, stopBtn, modeSel;
@@ -23,7 +24,7 @@ async function send() {
   const text = input.value.trim();
   if (!text || running) return;
   try {
-    await app.ws.send('chat.send', { text, review_mode: modeSel.value });
+    await app.ws.send('chat.send', { text, review_mode: store.get().reviewMode });
     add('user', text);
     input.value = '';
     setRunning(true);
@@ -76,8 +77,11 @@ export function mountChat(el) {
   input = h('textarea', { id: 'chat-input', placeholder: 'Ask the agent to work in this workspace (Enter to send, Shift+Enter for a new line)' });
   sendBtn = h('button', { class: 'primary', text: 'Send', onclick: send });
   stopBtn = h('button', { class: 'danger hidden', text: 'Stop', onclick: stopChat });
-  modeSel = h('select', { title: 'Supervised: review each change as hunks. Auto: changes are applied and listed.' },
+  modeSel = h('select', { id: 'review-mode', title: 'Supervised: changes are applied, then wait in the Changes panel until you accept or reject each hunk. Auto: changes are applied and listed without waiting for you.',
+    onchange: () => store.set({ reviewMode: normalizeMode(modeSel.value) }) },
     h('option', { value: 'supervised', text: 'Supervised' }), h('option', { value: 'auto', text: 'Auto' }));
+  modeSel.value = store.get().reviewMode;
+  store.subscribe((st) => { if (modeSel.value !== st.reviewMode) modeSel.value = st.reviewMode; });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   el.append(h('div', { class: 'chat-head' }, h('span', { text: 'Agent' }), h('span', { class: 'spacer' }),
     h('span', { class: 'muted', text: 'review:' }), modeSel),
