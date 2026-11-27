@@ -6,7 +6,7 @@ def test_read_changes_parses_role_lines_and_skips_old_format(tmp_path):
     (tmp_path / "TASK-1.log").write_text(
         "# task TASK-1 | req\n2026-01-01T00:00:00 | write | a.py | why | role=Developer | task=TASK-1\n"
         "2026-01-01T00:00:01 | write | old.py | legacy\n#> Task done: 1 change(s)\n")
-    assert read_changes(tmp_path) == [{"role": "Developer", "task_id": "TASK-1", "action": "write",
+    assert read_changes(tmp_path) == [{"ts": "2026-01-01T00:00:00", "role": "Developer", "task_id": "TASK-1", "action": "write",
                                        "path": "a.py", "reason": "why"}]
 
 

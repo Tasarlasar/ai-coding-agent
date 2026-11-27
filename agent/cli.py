@@ -219,6 +219,17 @@ def _edit_permission(loaded: LoadedSettings, cat: str, ws) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point: parse flags, select the workspace, then run the prompt loop. Returns an exit code."""
+    args_list = sys.argv[1:] if argv is None else list(argv)
+    if args_list and args_list[0] == "factory":
+        from agent.factory.cli import main as factory_main
+        return factory_main(args_list[1:])
+    if args_list and args_list[0] == "ide":
+        try:
+            from agent.ide.launcher import main as ide_main
+        except ImportError:
+            print("the IDE is not available in this installation")
+            return 2
+        return ide_main(args_list[1:])
     parser = argparse.ArgumentParser(prog="agent", description="Personal AI coding agent")
     parser.add_argument("--workspace", help="workspace directory the agent may work in")
     parser.add_argument("--model", help="model name, e.g. gpt-4o")

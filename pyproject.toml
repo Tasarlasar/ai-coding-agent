@@ -28,6 +28,6 @@ dev = ["pytest"]
 [project.scripts]
 agent = "agent.cli:main"
 [tool.setuptools]
-packages = ["agent", "agent.providers"]
+packages = ["agent", "agent.providers", "agent.factory"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]

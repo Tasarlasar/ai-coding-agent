@@ -36,6 +36,19 @@ One task runs as follows. The loop sends the history and tool schemas to the pro
 
 See `docs/design-decisions.md` for the alternatives considered and why each choice was made, and `docs/security.md` for the limits of the safeguards.
 
+## Factory (Project 2)
+`python -m agent factory "<idea>" --workspace DIR` runs a team of role agents (Analyst, Architect, Developer, Tester, Debugger, Writer, plus a Reviewer that gates each stage) over a fixed pipeline: requirements, design, coding, testing, debugging, documentation. The agents communicate only through Markdown files in `<workspace>/.factory/runs/<run-id>/` (a spec with stable IDs `REQ-n`, `DES-n`, `TASK-n`, `TEST-n`, `DOC-n`, validated mechanically), which keeps each agent's context small and reduces hallucination. Independent tasks run in parallel (default 3 at once), the Tester and Writer work while the Developers code, and a human checkpoint follows requirements and design by default. The debug loop stops after 5 rounds. See `docs/factory-design.md`.
+Offline demo (no model, no key; needs pytest in the same environment):
+```
+.venv/bin/python -m agent factory "text statistics tool" --workspace "$(mktemp -d)" --stub --yes-checkpoints
+```
+Against any OpenAI-compatible endpoint (a local server or a hosted API):
+```
+export AGENT_API_KEY=...
+.venv/bin/python -m agent factory "a todo command line tool" --workspace ~/projects/demo \
+    --api-base http://localhost:8000/v1 --model openai/<model-id>
+```
+Useful flags: `--concurrency N` (1 to 8), `--debug-rounds N` (1 to 20), `--yes-checkpoints`, `--resume RUN_ID`, `--git-commits`, `--test-command CMD`, `--grant write,edit,shell`. Per-role models go in the global config (`factory.roles`, see `docs/factory-design.md`). Add `.factory/` to the `.gitignore` of your project. Each run writes `summary.json` and `summary.md` with time, tokens, calls, debug rounds and the test pass rate.
 ## Install
 
 Requires Python 3.10 or newer.
@@ -146,9 +159,10 @@ agent/
     __init__.py     Provider interface, Response, ToolCall, ProviderError
     litellm_provider.py  LiteLLM backend (the only litellm import)
     fake.py         Scripted provider for offline tests
+  factory/          Factory: roles, validator, scheduler, runner, CLI, stub scripts
 tests/              pytest suite (offline)
 scripts/e2e_check.py  Offline end-to-end check with a stub provider
-docs/               design-decisions.md, security.md
+docs/               design-decisions.md, security.md, factory-design.md
 ```
 
 ## Testing
@@ -188,6 +202,7 @@ Manual smoke checks that need a terminal (and, for the last item, a real model):
 
 - `docs/design-decisions.md`: choices and tradeoffs
 - `docs/security.md`: safeguards and their limits
+- `docs/factory-design.md`: the agentic software factory
 - `docs/REPORT.md`, `docs/VIDEO_GUIDE.md`, `docs/SLIDES.md`, `docs/SUBMISSION.md`: submission material (technical report, video walkthrough guide, slides, checklist)
 
 ## License

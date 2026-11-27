@@ -97,3 +97,10 @@ The agent works through a task as a visible sequence: understand the request, in
 ## 11. Build order
 
 Thin vertical slices, each committed: loop with one tool, remaining tools, workspace selection and path safety, permissions and config menu, context management, change log, then extras. Streaming output and sub-agents were considered and are not built (see the README roadmap). Alternative of designing everything first risks unneeded abstraction and delays a working system.
+## 12. Project 2: agents talk through Markdown files
+Decision: agents share state only through validated Markdown files with stable IDs, not through chat history. Alternatives: a shared conversation (every agent pays for everyone's tokens and can drift) and a database or JSON (harder for a human to review at a checkpoint). Cost: a small parser and validator to maintain, and agents must follow a strict format. Gain: each agent sees only a slice, errors are caught mechanically, and the files double as documentation and a resume point. See `docs/factory-design.md`.
+## 13. Project 2: fixed stages, dynamic overlap
+Decision: the stage order is configuration, and a dependency graph lets ready tasks run together up to a cap of 3. Alternative: let an orchestrator agent choose the next step, which is flexible but hard to test and can loop. Tasks that own the same file are serialized, and an invalid task graph is rejected before it can deadlock. Threads were chosen over asyncio because the loop, LiteLLM and the shell tool are synchronous.
+## 14. Project 2: bounded debugging and human checkpoints
+Decision: the test, debug, retest loop stops after 5 rounds (configurable), and checkpoints after requirements and design are on by default. Alternative: loop until the tests pass, which can burn tokens indefinitely. Cost: a hard problem may stop unsolved, and the report then shows the failing output.
+
