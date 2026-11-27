@@ -14,6 +14,7 @@ from agent.context import ContextManager
 from agent.loop import AgentLoop
 from agent.permissions import PermissionGate
 from agent.providers.litellm_provider import LiteLLMProvider
+from agent.textutil import NO_INPUT_HINT, clean_input
 from agent.tools import build_tools
 from agent.workspace import Workspace, WorkspaceError
 
@@ -250,11 +251,14 @@ def main(argv: list[str] | None = None) -> int:
     print(HELP)
     while True:
         try:
-            line = input("> ").strip()
+            raw = input("> ")
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
+        line = clean_input(raw).strip()
         if not line:
+            if raw.strip():
+                print(NO_INPUT_HINT)
             continue
         if line == "/exit":
             return 0

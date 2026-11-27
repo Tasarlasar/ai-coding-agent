@@ -59,3 +59,40 @@ def test_eof_returns_none():
 def test_state_round_trip(tmp_path):
     config.save_last_workspace(str(tmp_path))
     assert config.load_state()["last_workspace"] == str(tmp_path)
+def _run_main(monkeypatch, tmp_path, lines):
+    import builtins
+    from agent import cli
+    tasks, it = [], iter(lines)
+    def fake_input(prompt=""):
+        try:
+            return next(it)
+        except StopIteration:
+            raise EOFError from None
+    monkeypatch.setattr(builtins, "input", fake_input)
+    monkeypatch.setattr(cli, "_run_task", lambda session, line: tasks.append(line))
+    code = cli.main(["--workspace", str(tmp_path), "--model", "stub"])
+    return code, tasks
+
+
+def test_clean_input_strips_control_characters_and_escape_sequences():
+    from agent.textutil import clean_input
+    assert clean_input("\x12") == ""                 # Ctrl-R
+    assert clean_input("\x1b[A\x1b[B") == ""         # arrow keys
+    assert clean_input("\x1bOP") == ""               # F1
+    assert clean_input("fix \x12the\x1b[1;5C bug\x7f") == "fix the bug"
+    assert clean_input("a\tb\nc") == "a\tb\nc"
+    assert clean_input("héllo ✓") == "héllo ✓"
+
+
+def test_control_only_lines_are_not_sent_as_tasks(monkeypatch, tmp_path, capsys):
+    code, tasks = _run_main(monkeypatch, tmp_path, ["\x12", "  \x1b[A  ", "", "real task \x12", "/exit"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert tasks == ["real task"]
+    assert out.count("only control characters") == 2   # the empty line gets no hint
+
+
+def test_commands_still_work_with_stray_control_characters(monkeypatch, tmp_path, capsys):
+    code, tasks = _run_main(monkeypatch, tmp_path, ["\x1b[A/help", "/exit\x12"])
+    assert code == 0 and tasks == []
+    assert capsys.readouterr().out.count("Commands: /config") >= 2  # banner + /help

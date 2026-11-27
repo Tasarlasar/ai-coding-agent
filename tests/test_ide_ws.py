@@ -118,6 +118,9 @@ def test_invalid_frames_and_limits(tmp_path):
             assert err[-1]["code"] == "invalid"
             await send(ws, "chat.send", {"text": ""}, "e")
             assert (await until(ws, lambda f: f.get("id") == "e"))[-1]["code"] == "invalid"
+            await send(ws, "chat.send", {"text": "\x12\x1b[A"}, "ctl")
+            reply = (await until(ws, lambda f: f.get("id") == "ctl"))[-1]
+            assert reply["code"] == "invalid" and "control characters" in reply["message"]
             await send(ws, "permission.answer", {"request_id": "zz", "answer": "yes"}, "p")
             assert (await until(ws, lambda f: f.get("id") == "p"))[-1]["code"] == "not_found"
             await send(ws, "fs.watch", {"paths": ["a"] * 51}, "w")

@@ -12,6 +12,7 @@ from aiohttp import web
 
 from agent.factory.store import valid_run_id
 from agent.ide.security import MAX_WS_BYTES, TokenBucket
+from agent.textutil import clean_input
 
 QUEUE_MAX = 2000
 MAX_INVALID = 3
@@ -189,6 +190,11 @@ class WsHub:
             pass
         elif type_ == "chat.send":
             text, mode = data.get("text"), data.get("review_mode", "supervised")
+            if isinstance(text, str):
+                cleaned = clean_input(text)
+                if text.strip() and not cleaned.strip():
+                    raise CommandError("invalid", "the message held only control characters; type a task")
+                text = cleaned
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 8000 or mode not in ("supervised", "auto"):
                 raise CommandError("invalid", "text must be 1 to 8000 characters")
             if not conn.chat_bucket.allow():
