@@ -95,4 +95,5 @@ The `factory` object in the global `config.json` sets `concurrency`, `debug_max_
 - Reads are not scoped: an agent may `read_file` any workspace file.
 - The shell audit is detective, not preventive, and cannot attribute a write to one parallel agent.
 - Resume re-runs the Reviewer of a stage that was waiting at a checkpoint.
+- Resume does not restore metrics totals: tokens and calls spent before the interruption are not counted in the resumed run's summary, so resumed runs undercount and should not be used for single-agent vs factory comparison.
 - Live behavior depends on the model's tool-calling quality; tests use scripted providers.

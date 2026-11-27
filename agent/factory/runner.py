@@ -33,6 +33,7 @@ from agent.factory.roles import ROLES
 from agent.factory.scheduler import Scheduler, SchedulerStuck, Status
 from agent.factory.scopes import audit_changes, audit_ignored, matches
 from agent.factory.slicing import SliceRequest, build_slice
+from agent.factory.gitlock import GitGuard
 from agent.factory.store import RunStore, UserTouched, snapshot_hashes
 from agent.factory.testrun import TestRun
 from agent.factory.trace import build_trace
@@ -127,6 +128,7 @@ class FactoryRunner:
         self.terminal_active = terminal_active
         self.checkpoints = CheckpointController(self.bus, fs.checkpoints, auto_checkpoints, self.cancel, self.store)
         self.test_executor = test_executor
+        self.git_guard = GitGuard(workspace.root, True, self.bus)  # one lock for the whole run
         self.session_allow = session_allow if session_allow is not None else set()
         self.confirm = confirm or (lambda p: "no")
         self.stub = stub
@@ -406,10 +408,9 @@ class FactoryRunner:
         return out
 
     def _commit(self, owns: tuple, node_id: str, role: str) -> None:
-        from agent.factory.gitlock import GitGuard
         files = [p for p in owns if not p.endswith("/") and (self.workspace.root / p).exists()]
         if files:
-            GitGuard(self.workspace.root, True, self.bus).commit(files, node_id, role)
+            self.git_guard.commit(files, node_id, role)
 
     # ---- validation helpers ----
     def _vctx(self) -> ValidationContext:

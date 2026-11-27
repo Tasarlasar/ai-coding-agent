@@ -322,3 +322,41 @@ def test_developer_that_writes_nothing_fails_the_coding_gate(tmp_path):
     res = runner.run()
     assert res.outcome == "stage_failed" and "coding:gate" in res.summary["failed_tasks"]
     assert "no_changes" in res.report
+def test_git_commits_through_runner_share_one_lock(tmp_path):
+    import shutil, subprocess
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
+    barrier = threading.Barrier(2, timeout=10)
+    seen = set()
+    def hook(role, node):
+        if node in ("TASK-1", "TASK-2") and node not in seen:
+            seen.add(node)
+            barrier.wait()   # both Developers finish together, so both commit together
+    runner, _ = make_runner(tmp_path, StubProviderFactory(before_call=hook), fs_over={"git_commits": True})
+    res = runner.run()
+    assert res.outcome == "passed", res.report
+    assert runner.git_guard.max_active == 1
+    assert subprocess.run(["git", "fsck"], cwd=ws).returncode == 0
+    log = subprocess.run(["git", "log", "--format=%s"], cwd=ws, capture_output=True, text=True).stdout
+    assert "TASK-1" in log and "TASK-2" in log
+def test_redo_selects_named_tasks_and_falls_back_to_all(tmp_path):
+    runner, _ = make_runner(tmp_path)
+    assert runner.run().outcome == "passed"
+    all_tasks = runner._task_ids()
+    assert all_tasks == ["TASK-1", "TASK-2", "TASK-3"][:len(all_tasks)]
+    res = runner._redo("TASK-2: handle empty input\nTASK-9: ignored", "Reviewer notes", all_tasks)
+    assert res.rerun == ("TASK-2",)
+    assert runner._task_notes["TASK-2"] == ["Reviewer notes: handle empty input"]
+    res = runner._redo("general feedback", "Human notes", all_tasks)
+    assert res.rerun == tuple(sorted(all_tasks))
+    assert all(any("general feedback" in n for n in runner._task_notes[t]) for t in all_tasks)
+
+
+def test_snapshot_limit_skips_audit_with_warning_and_run_passes(tmp_path):
+    runner, _ = make_runner(tmp_path, fs_over={"snapshot_max_files": 1})
+    res = runner.run()
+    assert res.outcome == "passed", res.report
+    assert any("snapshot limit" in e.data.get("message", "") for e in types(runner, "warning"))
