@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -33,6 +34,7 @@ class ToolContext:
     """What a tool needs to run: the workspace and the settings."""
     workspace: Workspace
     settings: Any = None
+    cancel: threading.Event | None = None
 
     @property
     def root(self) -> Path:
@@ -282,9 +284,10 @@ def _run_shell(args: dict, ctx: ToolContext) -> ToolResult:
     for t in threads:
         t.start()
     timed_out = False
+    cancelled = False
     try:
         try:
-            proc.wait(timeout=timeout)
+            cancelled = _wait(proc, timeout, ctx.cancel, kill_group) == "cancelled"
         except subprocess.TimeoutExpired:
             timed_out = True
             kill_group()
@@ -297,11 +300,34 @@ def _run_shell(args: dict, ctx: ToolContext) -> ToolResult:
     for t in threads:
         t.join(timeout=2)
     out, err = bufs[0].text(), bufs[1].text()
+    if cancelled:
+        return _err("cancelled")
     if timed_out:
         return ToolResult(False, f"ERROR: command timed out after {timeout}s\n"
                           f"stdout:\n{truncate_output(out, limit)}\nstderr:\n{truncate_output(err, limit)}")
     return ToolResult(True, f"exit_code: {proc.returncode}\nstdout:\n{truncate_output(out, limit)}"
                       f"\nstderr:\n{truncate_output(err, limit)}")
+
+
+def _wait(proc, timeout: float, cancel: threading.Event | None, kill) -> str:
+    """Wait for proc. Without a cancel flag this is exactly proc.wait(timeout)."""
+    if cancel is None:
+        proc.wait(timeout=timeout)
+        return "done"
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        if cancel.is_set():
+            kill()
+            proc.wait()
+            return "cancelled"
+        try:
+            proc.wait(timeout=min(0.25, remaining))
+            return "done"
+        except subprocess.TimeoutExpired:
+            continue
 
 
 class _BoundedBuffer:

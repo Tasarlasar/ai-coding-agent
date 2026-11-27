@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import re
+import threading
 from datetime import datetime
+from pathlib import Path
 
 from agent.workspace import Workspace
 
@@ -12,6 +14,7 @@ MAX_REQUEST = 80
 MAX_FILES = 8
 MAX_VERIFY = 4
 SUMMARY_CAP = 1500
+_APPEND_LOCK = threading.Lock()
 
 
 def _field(text: str) -> str:
@@ -26,9 +29,13 @@ def _reason(reason: str | None) -> str:
 
 class ChangeLog:
     """Appends compact task entries to `<workspace>/.agent/changelog.log`."""
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, role: str | None = None, node_id: str | None = None,
+                 path: Path | None = None, summary_recent: bool = True):
         self.workspace = workspace
-        self.path = workspace.root / ".agent" / "changelog.log"
+        self.role = role
+        self.node_id = node_id
+        self.summary_recent = summary_recent
+        self.path = path if path is not None else workspace.root / ".agent" / "changelog.log"
         self.error: str | None = None
         self._task_id: str | None = None
         self._last_base: str | None = None
@@ -40,7 +47,7 @@ class ChangeLog:
     def _append(self, line: str) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.path, "a", encoding="utf-8") as f:
+            with _APPEND_LOCK, open(self.path, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
         except OSError as exc:
             self.error = self.error or f"change log not written: {exc.strerror or exc}"
@@ -54,9 +61,27 @@ class ChangeLog:
     def _now() -> str:
         return datetime.now().isoformat(timespec="seconds")
 
-    def begin_task(self, request: str) -> None:
+    def _rerun_id(self, node_id: str) -> str:
+        """Header id for a node: the plain id the first time, `<id>#<n>` on reruns."""
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        prefix = "# task "
+        n = sum(1 for ln in lines if ln.startswith(prefix)
+                and ln[len(prefix):].partition(" | ")[0].split("#")[0] == node_id)
+        return node_id if n == 0 else f"{node_id}#{n}"
+
+    def begin_task(self, request: str, task_id: str | None = None) -> None:
         """Start a task entry and reset the per-task change and verification lists."""
         base = self._now()
+        if task_id is None and self.node_id:
+            task_id = self.node_id
+        if task_id is not None:
+            self._task_id = self._rerun_id(task_id)
+            self._changes, self._verifications = [], []
+            self._append(f"# task {self._task_id} | {' '.join(_field(request).split())[:MAX_REQUEST]}")
+            return
         if base == self._last_base:
             self._dupes += 1
             task_id = f"{base}#{self._dupes + 1}"
@@ -70,7 +95,8 @@ class ChangeLog:
         """Log one successful change: action, target path and a one-line reason."""
         action, target, reason = _field(action), _field(target), _reason(reason)
         self._changes.append((action, target, reason))
-        self._append(f"{self._now()} | {action} | {target} | {reason}")
+        suffix = f" | role={_field(self.role)} | task={_field(self.node_id or '-')}" if self.role else ""
+        self._append(f"{self._now()} | {action} | {target} | {reason}{suffix}")
 
     def record_verification(self, command: str, exit_code: int) -> None:
         """In memory only. The command text never reaches the file."""
@@ -126,7 +152,7 @@ class ChangeLog:
         entries = self.workspace.top_entries()
         parts = [f"Workspace: {self.workspace.root.name}",
                  "Top-level: " + (", ".join(entries) if entries else "(empty)")]
-        tasks = self._recent_tasks()
+        tasks = self._recent_tasks() if self.summary_recent else []
         if tasks:
             parts.append("Recent tasks:\n" + "\n".join(f"- {t}" for t in tasks))
         return "\n".join(parts)[:SUMMARY_CAP]

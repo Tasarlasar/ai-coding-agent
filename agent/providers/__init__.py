@@ -23,7 +23,11 @@ class Response:
 
 
 class ProviderError(Exception):
-    """One-line, already scrubbed message."""
+    """One-line, already scrubbed message. `retryable` marks transient failures."""
+
+    def __init__(self, message: str = "", retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class Provider(Protocol):

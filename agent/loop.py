@@ -1,7 +1,9 @@
 """The agent loop: model call, tool calls, results, repeat."""
 from __future__ import annotations
 
+import os
 import re
+import threading
 from dataclasses import dataclass
 from typing import Callable
 
@@ -9,7 +11,8 @@ from agent.prompts import SYSTEM_PROMPT
 from agent.providers import Provider, ProviderError
 from agent.changelog import ChangeLog
 from agent.config import Settings
-from agent.context import ContextManager
+from agent import secrets
+from agent.context import ContextManager, estimate_tokens
 from agent.permissions import PermissionGate
 from agent.workspace import Workspace, WorkspaceError
 from agent.tools import Tool, ToolContext, ToolResult, validate_args
@@ -27,11 +30,17 @@ class AgentLoop:
     """Runs the model/tool loop for one task at a time."""
     def __init__(self, provider: Provider, tools: dict[str, Tool], workspace: Workspace,
                  settings: Settings, gate: PermissionGate, context: ContextManager,
-                 changelog: ChangeLog, emit: Callable[[str, str], None]):
+                 changelog: ChangeLog, emit: Callable[[str, str], None], *,
+                 system_prompt: str | None = None,
+                 cancel: threading.Event | None = None,
+                 on_event: Callable[[str, dict], None] | None = None):
         self.provider = provider
         self.tools = tools
         self.workspace = workspace
-        self.ctx = ToolContext(workspace, settings)
+        self.system_prompt = system_prompt
+        self.cancel = cancel
+        self.on_event = on_event
+        self.ctx = ToolContext(workspace, settings, cancel=cancel)
         self.max_steps = settings.max_steps
         self.gate = gate
         self.context = context
@@ -40,36 +49,69 @@ class AgentLoop:
         self.emit = emit
         self.schemas = [t.schema for t in tools.values()]
 
+    def _notify(self, kind: str, data: dict) -> None:
+        """Call on_event if set; a failing callback never affects the task."""
+        if self.on_event is None:
+            return
+        try:
+            self.on_event(kind, data)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _cancelled(self) -> bool:
+        return self.cancel is not None and self.cancel.is_set()
+
     def run_task(self, request: str) -> TaskResult:
         """Run one task to completion, a limit or an error, and return a TaskResult."""
         summary = self.changelog.project_summary()  # before begin_task, so it excludes this task
         self.changelog.begin_task(request)
-        messages = self.context.start_task(SYSTEM_PROMPT, summary, request)
+        messages = self.context.start_task(self.system_prompt or SYSTEM_PROMPT, summary, request)
         outcome, final_text, steps = "step_limit", None, 0
         pending: list = []
         try:
             for steps in range(1, self.max_steps + 1):
+                if self._cancelled():
+                    outcome = "cancelled"
+                    break
+                self._notify("step", {"n": steps})
                 messages = self.context.prepare(messages)
+                if self.on_event is not None:
+                    self._notify("context", {"tokens": estimate_tokens(messages),
+                                             "budget": getattr(self.ctx.settings, "context_budget_tokens", None)})
                 try:
                     resp = self.provider.complete(messages, self.schemas)
                 except ProviderError as exc:
                     self.emit("error", str(exc))
+                    self._notify("error", {"message": str(exc)})
                     outcome = "provider_error"
                     break
                 self.context.note_usage(resp.usage_total_tokens)
+                self._notify("usage", {"total_tokens": resp.usage_total_tokens})
                 messages.append(self._assistant_message(resp))
                 if resp.text:
                     self.emit("assistant", resp.text)
+                    self._notify("assistant", {"text": resp.text})
                 if not resp.tool_calls:
                     outcome, final_text = "done", resp.text
                     break
                 pending = list(resp.tool_calls)
                 while pending:
                     call = pending[0]
+                    if self._cancelled():
+                        outcome = "cancelled"
+                        for rest in pending:
+                            self.context.add_tool_result(messages, rest.id, "ERROR: cancelled")
+                        pending = []
+                        break
                     result = self._execute(call)
                     pending.pop(0)
                     self.emit("result", "ok" if result.ok else result.content[:100])
+                    if self.on_event is not None:
+                        preview = secrets.scrub(result.content[:4000], secrets.secret_values(os.environ))
+                        self._notify("result", {"id": call.id, "ok": result.ok, "preview": preview})
                     self.context.add_tool_result(messages, call.id, result.content)
+                if outcome == "cancelled":
+                    break
             else:
                 self.emit("error", f"stopped after {self.max_steps} steps")
         except KeyboardInterrupt:
@@ -122,6 +164,7 @@ class AgentLoop:
             return ToolResult(False, f"ERROR: bad arguments: {problem}")
         target = self._display_target(call.arguments)
         self.emit("tool", f"-> {call.name} {target}".rstrip())
+        self._notify("tool", {"id": call.id, "name": call.name, "target": target})
         allowed, message = self.gate.check(tool, call.arguments)
         if not allowed:
             return ToolResult(False, message)

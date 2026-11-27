@@ -20,11 +20,13 @@ def resolve_mode(category: str, settings: Settings) -> str:
 class PermissionGate:
     """Decides whether a tool call may run, prompting the user when the mode is ask."""
     def __init__(self, settings: Settings, confirm: Callable[[str], str],
-                 session_allow: set[str], workspace: Workspace):
+                 session_allow: set[str], workspace: Workspace,
+                 scope: Callable[[Tool, str, dict], str | None] | None = None):
         self.settings = settings
         self.confirm = confirm
         self.session_allow = session_allow
         self.workspace = workspace
+        self.scope = scope
 
     def check(self, tool: Tool, args: dict) -> tuple[bool, str]:
         """Return (allowed, error message) for a tool call."""
@@ -40,6 +42,10 @@ class PermissionGate:
             if tool.name == "write_file":
                 verb = "overwrite" if real.exists() else "write"
                 verb = f"{tool.name} ({verb})"
+            if self.scope is not None:
+                err = self.scope(tool, shown, args)
+                if err:
+                    return False, err
         else:
             shown = str(args.get("command", ""))[:200]
         mode = resolve_mode(tool.category, self.settings)

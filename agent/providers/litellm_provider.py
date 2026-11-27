@@ -14,17 +14,18 @@ def map_exception(exc: Exception, model: str) -> ProviderError:
     """Map a litellm exception to a fixed one-line message. str(exc) is never used."""
     ex = litellm
     table = (
-        (("AuthenticationError", "PermissionDeniedError"), f"auth failed for model {model}"),
-        (("RateLimitError",), f"rate limited by provider for model {model}"),
-        (("ContextWindowExceededError",), f"context window exceeded for model {model}"),
-        (("Timeout",), f"provider timed out for model {model}"),
-        (("APIConnectionError", "ServiceUnavailableError"), f"could not reach provider for model {model}"),
-        (("BadRequestError", "NotFoundError"), f"provider rejected the request for model {model}"),
+        (("AuthenticationError", "PermissionDeniedError"), f"auth failed for model {model}", False),
+        (("RateLimitError",), f"rate limited by provider for model {model}", True),
+        (("ContextWindowExceededError",), f"context window exceeded for model {model}", False),
+        (("Timeout",), f"provider timed out for model {model}", True),
+        (("APIConnectionError", "ServiceUnavailableError"), f"could not reach provider for model {model}", True),
+        (("InternalServerError",), f"provider server error for model {model}", True),
+        (("BadRequestError", "NotFoundError"), f"provider rejected the request for model {model}", False),
     )
-    for names, message in table:
+    for names, message, retryable in table:
         classes = tuple(getattr(ex, n) for n in names if hasattr(ex, n))
         if classes and isinstance(exc, classes):
-            return ProviderError(message)
+            return ProviderError(message, retryable=retryable)
     return ProviderError(f"provider error ({type(exc).__name__}) for model {model}")
 
 
@@ -50,7 +51,7 @@ class LiteLLMProvider:
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed message
             err = map_exception(exc, self.model)
             msg = secrets.scrub(str(err), secrets.secret_values(os.environ, self.api_key))
-            raise ProviderError(msg) from None
+            raise ProviderError(msg, retryable=err.retryable) from None
         return self._parse(raw)
 
     @staticmethod
