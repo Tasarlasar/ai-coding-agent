@@ -93,7 +93,7 @@ def test_cancellable_shell_kill_and_timeout_message(tmp_path):
     ws = Workspace.validate(str(tmp_path))
     tool = build_tools()["run_shell"]
     cancel = threading.Event()
-    ctx = ToolContext(ws, settings, cancel=cancel)
+    ctx = ToolContext(ws, settings, cancel=threading.Event())
     threading.Timer(0.5, cancel.set).start()
     t0 = time.monotonic()
     res = tool.run({"command": f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'", "timeout": 30}, ToolContext(ws, config.load_settings(tmp_path, {"shell_timeout_s": 30}).settings, cancel=cancel))
