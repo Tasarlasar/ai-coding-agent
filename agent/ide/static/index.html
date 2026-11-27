@@ -1,3 +1,62 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Agent IDE</title></head>
-<body><p>Agent IDE is starting.</p></body></html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent IDE</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+<link rel="stylesheet" data-name="vs/editor/editor.main" href="/static/vendor/monaco/vs/editor/editor.main.css">
+<script src="/static/vendor/xterm/xterm.js"></script>
+<script src="/static/vendor/xterm-addon-fit/addon-fit.js"></script>
+<script src="/static/vendor/monaco/vs/loader.js"></script>
+<script type="module" src="/static/js/main.js"></script>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand"><span class="logo">◆</span> <span id="ws-name">Agent IDE</span></div>
+    <div class="spacer"></div>
+    <div id="usage" title="Context tokens used / budget"><div class="bar"><div class="fill" id="usage-fill"></div></div><span id="usage-text">context n/a</span></div>
+    <span id="conn" class="badge off">connecting</span>
+    <button id="btn-palette" class="ghost" title="Command palette (Ctrl/Cmd+Shift+P)">Commands</button>
+    <button id="btn-theme" class="ghost" title="Toggle light/dark theme">Theme</button>
+  </header>
+  <div id="banner" class="banner hidden"></div>
+  <nav id="rail">
+    <button data-view="explorer" class="rail-btn active" title="Explorer">Files</button>
+    <button data-view="factory" class="rail-btn" title="Software factory">Factory</button>
+    <button data-view="activity" class="rail-btn" title="Change log and runs">Activity</button>
+    <button data-view="settings" class="rail-btn" title="Settings">Settings</button>
+  </nav>
+  <aside id="side"></aside>
+  <main id="center">
+    <div id="tabs"></div>
+    <div id="conflict" class="banner hidden"></div>
+    <div id="stage">
+      <div id="editor-host" class="hidden"></div>
+      <div id="md-preview" class="hidden"></div>
+      <div id="empty-editor" class="empty">
+        <h2>No file open</h2>
+        <p>Pick a file in the explorer, press <kbd>Ctrl/Cmd+P</kbd> to search by name, or ask the agent on the right.</p>
+        <button id="empty-new" class="primary">Create a file</button>
+      </div>
+      <div id="view" class="hidden"></div>
+    </div>
+    <section id="bottom">
+      <div id="bottom-tabs">
+        <button data-panel="terminal" class="btab active">Terminal</button>
+        <button data-panel="changes" class="btab">Changes <span id="changes-count" class="pill hidden">0</span></button>
+        <div class="spacer"></div>
+        <button id="bottom-close" class="ghost small" title="Hide panel">Hide</button>
+      </div>
+      <div id="panel-terminal" class="panel"></div>
+      <div id="panel-changes" class="panel hidden"></div>
+    </section>
+  </main>
+  <aside id="chat"></aside>
+</div>
+<div id="toasts"></div>
+<div id="modal-root"></div>
+</body>
+</html>
