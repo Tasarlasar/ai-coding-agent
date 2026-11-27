@@ -152,6 +152,24 @@ def _cap_reason(args: dict) -> str | None:
     return reason[:MAX_REASON] if isinstance(reason, str) else None
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write via a temp file in the same directory and `os.replace`, so a crash never leaves a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    mode = path.stat().st_mode & 0o777 if path.exists() else None
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 def _write_file(args: dict, ctx: ToolContext) -> ToolResult:
     root = ctx.root
     path = _resolve(ctx, args["path"])
@@ -162,9 +180,7 @@ def _write_file(args: dict, ctx: ToolContext) -> ToolResult:
     content = args["content"]
     if len(content.encode("utf-8")) > MAX_FILE_BYTES:
         return _err("content exceeds 1 MB")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(content)
+    atomic_write_bytes(path, content.encode("utf-8"))
     return ToolResult(True, f"wrote {len(content)} chars to {args['path']}")
 
 
@@ -192,8 +208,7 @@ def _edit_file(args: dict, ctx: ToolContext) -> ToolResult:
         return _err(f"old_text matches {count} times in {args['path']}. "
                     "Include more surrounding lines to make it unique.")
     updated = text.replace(old, new, 1)
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(updated)
+    atomic_write_bytes(path, updated.encode("utf-8"))
     return ToolResult(True, f"edited {args['path']}")
 
 

@@ -7,24 +7,14 @@ from pathlib import Path
 
 from agent.factory.roles import RoleSpec
 from agent.factory.store import OwnershipError, RunStore
-from agent.tools import (MAX_FILE_BYTES, Tool, ToolContext, ToolResult, _err, _resolve, _schema,
+from agent.tools import (MAX_FILE_BYTES, atomic_write_bytes, Tool, ToolContext, ToolResult, _err, _resolve, _schema,
                          _ToolFail, build_tools, is_agent_dir_path)
 
 MAX_QUESTION = 300
 MAX_DEFAULT = 200
 
 
-def _atomic_replace(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
-    mode = path.stat().st_mode & 0o777 if path.exists() else None
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    if mode is not None:
-        os.chmod(tmp, mode)
-    os.replace(tmp, path)
+_atomic_replace = atomic_write_bytes
 
 
 def _store_target(store: RunStore, role: str, ctx: ToolContext, path: Path) -> tuple[str | None, ToolResult | None]:

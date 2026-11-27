@@ -136,3 +136,9 @@ def test_append_failure_is_reported_not_raised(tmp_path):
     log.begin_task("t")
     log.record("write", "a.py", "r")
     assert log.pop_error() and log.pop_error() is None
+def test_reason_is_scrubbed_of_secret_values(log, monkeypatch):
+    monkeypatch.setenv("AGENT_API_KEY", "sk-SECRETVALUE-123456")
+    log.begin_task("t")
+    log.record("write", "a.py", "use key sk-SECRETVALUE-123456 here")
+    text = log.path.read_text(encoding="utf-8")
+    assert "sk-SECRETVALUE" not in text and "use key *** here" in text

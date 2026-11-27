@@ -1,11 +1,13 @@
 """Compact, runtime-written change log. No model calls, no diffs, no shell command text."""
 from __future__ import annotations
 
+import os
 import re
 import threading
 from datetime import datetime
 from pathlib import Path
 
+from agent import config, secrets
 from agent.workspace import Workspace
 
 NO_REASON = "(none given)"
@@ -93,6 +95,8 @@ class ChangeLog:
 
     def record(self, action: str, target: str, reason: str | None) -> None:
         """Log one successful change: action, target path and a one-line reason."""
+        if reason:  # a model could echo a key into its reason; the log must never keep one
+            reason = secrets.scrub(reason, secrets.secret_values(os.environ, config.resolve_api_key(os.environ)))
         action, target, reason = _field(action), _field(target), _reason(reason)
         self._changes.append((action, target, reason))
         suffix = f" | role={_field(self.role)} | task={_field(self.node_id or '-')}" if self.role else ""

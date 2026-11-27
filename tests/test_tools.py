@@ -275,3 +275,14 @@ def test_search_skips_symlinked_outside_file(ctx, escape_setup):
     (ctx.root / "inside.txt").write_text("needle inside")
     r = run(ctx, "search", pattern="needle")
     assert r.content == "inside.txt:1: needle inside"
+def test_write_and_edit_are_atomic_and_keep_mode(tmp_path):
+    import os, stat
+    from agent.tools import atomic_write_bytes
+    f = tmp_path / "a.txt"
+    f.write_text("old")
+    os.chmod(f, 0o750)
+    atomic_write_bytes(f, b"new")
+    assert f.read_text() == "new" and stat.S_IMODE(f.stat().st_mode) == 0o750
+    assert [p.name for p in tmp_path.iterdir()] == ["a.txt"]  # no temp file left behind
+    atomic_write_bytes(tmp_path / "sub" / "b.txt", b"x")
+    assert (tmp_path / "sub" / "b.txt").read_bytes() == b"x"
