@@ -1,0 +1,163 @@
+"""Drive the IDE in a real headless Chromium and save screenshots.
+
+Run: .venv/bin/python scripts/ui_check.py
+Playwright lives outside the repo (/tmp/ui-venv). If no browser can be driven, the script says so and
+exits 0 with the list of things that stay unverified.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+IMAGES = ROOT / "docs" / "images"
+VENV = Path("/tmp/ui-venv")
+UNVERIFIED = ("editor interactions, terminal rendering, theme toggle, shortcuts, diff hunk buttons, "
+              "graph rendering")
+
+
+def ensure_playwright() -> str | None:
+    """Return a python executable that can import playwright and launch chromium, else None."""
+    py = VENV / "bin" / "python"
+    try:
+        if not py.exists():
+            subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True, capture_output=True)
+        if subprocess.run([str(py), "-c", "import playwright"], capture_output=True).returncode != 0:
+            subprocess.run([str(py), "-m", "pip", "install", "-q", "playwright"], check=True, capture_output=True)
+        probe = ("from playwright.sync_api import sync_playwright\n"
+                 "with sync_playwright() as p:\n    p.chromium.launch().close()\n")
+        if subprocess.run([str(py), "-c", probe], capture_output=True).returncode != 0:
+            subprocess.run([str(VENV / "bin" / "playwright"), "install", "chromium"], check=True, capture_output=True)
+            if subprocess.run([str(py), "-c", probe], capture_output=True).returncode != 0:
+                return None
+        return str(py)
+    except (subprocess.CalledProcessError, OSError):
+        return None
+
+
+CHILD = r'''
+import json, re, sys
+from playwright.sync_api import sync_playwright
+url, images = sys.argv[1], sys.argv[2]
+results = []
+def check(name, ok, detail=""):
+    results.append((name, bool(ok)))
+    print(("PASS" if ok else "FAIL") + ": " + name + (" " + str(detail) if detail else ""))
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    page = b.new_page(viewport={"width": 1280, "height": 800})
+    console, hosts = [], set()
+    page.on("console", lambda m: console.append((m.type, m.text)))
+    page.on("pageerror", lambda e: console.append(("pageerror", str(e) + " @ " + str(getattr(e, "stack", ""))[:300])))
+    page.on("request", lambda r: hosts.add(re.sub(r"^\w+://([^/:]+).*", r"\1", r.url)))
+    page.goto(url)
+    page.wait_for_selector("body[data-editor=ready]", timeout=20000)
+    check("editor module loaded", True)
+    page.keyboard.press("Control+Shift+P"); page.wait_for_selector(".palette-list")
+    check("command palette opens with Ctrl+Shift+P", page.locator(".palette-item").count() > 3)
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+P"); page.wait_for_selector(".palette-item")
+    page.keyboard.type("app.py"); page.keyboard.press("Enter")
+    page.wait_for_selector(".monaco-editor .view-line", timeout=15000)
+    page.wait_for_timeout(1500)
+    spans = page.locator(".monaco-editor [class*=mtk]").count()
+    check("quick open shows file with highlighted tokens", spans > 5, spans)
+    page.click("#bottom-close")
+    page.screenshot(path=images + "/ide-editor.png")
+    page.click("#btn-theme"); theme = page.evaluate("document.documentElement.dataset.theme")
+    page.click("#btn-theme")
+    check("theme toggle changes data-theme", theme in ("light", "dark") and theme != page.evaluate("document.documentElement.dataset.theme"))
+    # terminal
+    page.keyboard.press("Control+`"); page.click("text=Allow once", timeout=10000)  # shell permission is "ask"
+    page.wait_for_selector(".xterm-screen", timeout=15000)
+    page.wait_for_timeout(1500); page.click(".xterm-screen"); page.keyboard.type("echo UI_$((20+22))\n"); page.wait_for_timeout(1500)
+    rows = page.locator(".xterm-rows").inner_text()
+    check("terminal renders shell output", "UI_42" in rows, rows[-60:].replace("\n", " "))
+    page.click("#bottom-close")
+    # chat with permission dialogs and a reviewable diff
+    page.fill("#chat-input", "create notes"); page.click("text=Send")
+    for _ in range(4):
+        try: page.click("text=Allow once", timeout=5000)
+        except Exception: break
+    page.wait_for_selector("text=Finished", timeout=20000)
+    check("chat streamed tool calls and answer", page.locator(".msg.tool").count() >= 3 and "notes.txt" in page.locator("#chat-log").inner_text())
+    page.screenshot(path=images + "/ide-chat.png")
+    page.keyboard.press("Control+`"); page.click(".btab[data-panel=changes]"); page.wait_for_selector("#panel-changes .list-item")
+    page.click("#panel-changes .list-item >> nth=0"); page.wait_for_selector(".hunk")
+    check("diff view lists hunks with accept/reject", page.locator(".hunk button:has-text('Reject')").count() >= 1)
+    page.click(".hunk button:has-text('Reject') >> nth=0"); page.wait_for_timeout(1200)
+    check("hunk reject updates the state", page.locator(".hunk .pill:has-text('rejected')").count() == 1)
+    # factory
+    page.click(".rail-btn[data-view=factory]"); page.fill("#idea", "a text statistics tool"); page.click("#factory-start")
+    page.wait_for_selector("[data-testid=checkpoint]", timeout=30000)
+    check("checkpoint card shown", True)
+    for _ in range(2):
+        page.click("[data-testid=checkpoint] >> text=Approve"); page.wait_for_timeout(500)
+        try: page.wait_for_selector("[data-testid=checkpoint]", timeout=20000)
+        except Exception: break
+    page.wait_for_function("document.querySelector('[data-testid=run-state]') && /passed/.test(document.querySelector('[data-testid=run-state]').textContent)", timeout=60000)
+    page.wait_for_function("document.querySelectorAll('[data-testid=pipeline-graph] rect.s-done').length >= 10", timeout=20000)
+    nodes = page.locator("[data-testid=pipeline-graph] .gnode").count()
+    check("pipeline graph rendered with nodes", nodes >= 10, nodes)
+    check("debug counter visible", "debug round" in page.locator("[data-testid=debug-counter]").inner_text())
+    page.click("#bottom-close") if page.locator("#bottom:not(.collapsed)").count() else None
+    page.screenshot(path=images + "/ide-factory.png")
+    # settings
+    page.click(".rail-btn[data-view=settings]"); page.wait_for_selector("text=Per-role models")
+    page.select_option("#scope", "workspace")
+    check("workspace scope disables model and key", page.locator("input[placeholder^='paste an API key'], input[placeholder^='a key is stored']").first.is_disabled())
+    page.select_option("#scope", "global")
+    page.screenshot(path=images + "/ide-settings.png")
+    page.click(".rail-btn[data-view=activity]"); page.wait_for_selector("table.t")
+    check("activity table has roles", "Developer" in page.locator("#view").inner_text())
+    bad = [t for k, t in console if re.search(r"Content.Security.Policy|Refused to", t) or k == "pageerror"]
+    check("no CSP violations or page errors", not bad, bad[:3])
+    check("only 127.0.0.1 requests", hosts <= {"127.0.0.1"}, sorted(hosts))
+    b.close()
+sys.exit(0 if all(ok for _, ok in results) else 1)
+'''
+
+
+def main() -> int:
+    """Start the stub IDE, run the browser checks, print the result."""
+    py = ensure_playwright()
+    if py is None:
+        print("NO BROWSER: could not install or launch Chromium via Playwright.")
+        print(f"Unverified in a browser: {UNVERIFIED}.")
+        return 0
+    IMAGES.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp()).resolve()
+    ws = tmp / "ws"
+    (ws / "src").mkdir(parents=True)
+    (ws / "src" / "app.py").write_text('def add(a, b):\n    """Add two numbers."""\n    return a + b\n\n\nprint(add(1, 2))\n')
+    (ws / "README.md").write_text("# Demo\n\nHello **world**.\n")
+    env = {k: v for k, v in os.environ.items() if "KEY" not in k and "TOKEN" not in k}
+    env.update({"AGENT_CONFIG_DIR": str(tmp / "cfg"), "SHELL": "/bin/sh", "PYTHONUNBUFFERED": "1"})
+    server = subprocess.Popen([sys.executable, "-m", "agent", "ide", "--stub", "--no-browser", "--port", "0",
+                               "--workspace", str(ws)], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
+    try:
+        url = None
+        deadline = time.time() + 20
+        while time.time() < deadline and url is None:
+            line = server.stdout.readline()
+            m = re.search(r"Agent IDE: (http://127\.0\.0\.1:\d+/\?t=\S+)", line)
+            url = m.group(1) if m else None
+        if url is None:
+            print("FAIL: the server did not print its URL")
+            return 1
+        return subprocess.run([py, "-c", CHILD, url, str(IMAGES)]).returncode
+    finally:
+        server.terminate()
+        try:
+            server.wait(10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

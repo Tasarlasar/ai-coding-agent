@@ -57,7 +57,7 @@ export function onFactoryEvent(ev) {
     case 'backoff': log(`${stamp} rate limited, retry ${d.attempt} in ${d.delay_s}s`); break;
     case 'scope_violation': log(`${stamp} scope violation: ${d.path} (${d.via})`); break;
     case 'warning': case 'error': log(`${stamp} ${ev.type}: ${d.message}`); break;
-    case 'run_finished': patch({ state: d.outcome || d.state, live: false, checkpoints: [] }); log(`${stamp} run finished: ${d.outcome}`); refreshArtifacts(); break;
+    case 'run_finished': patch({ state: d.outcome || d.state, live: false, checkpoints: [] }); log(`${stamp} run finished: ${d.outcome}`); refreshArtifacts(); loadFinalMetrics(); break;
     case 'factory_idle': patch({ live: false }); loadFinalMetrics(); break;
     default: break;
   }

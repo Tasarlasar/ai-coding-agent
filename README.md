@@ -49,6 +49,14 @@ export AGENT_API_KEY=...
     --api-base http://localhost:8000/v1 --model openai/<model-id>
 ```
 Useful flags: `--concurrency N` (1 to 8), `--debug-rounds N` (1 to 20), `--yes-checkpoints`, `--resume RUN_ID`, `--git-commits`, `--test-command CMD`, `--grant write,edit,shell`. Per-role models go in the global config (`factory.roles`, see `docs/factory-design.md`). Add `.factory/` to the `.gitignore` of your project. Each run writes `summary.json` and `summary.md` with time, tokens, calls, debug rounds and the test pass rate.
+## IDE (Project 2)
+`python -m agent ide --workspace DIR` starts a local web IDE and opens it in your browser (add `--stub` for an offline demo with scripted agents, `--no-browser` to only print the link). It has a file explorer, a Monaco editor with tabs, per-hunk accept/reject of agent changes, an integrated terminal, an agent chat with permission dialogs wired to the same permission gate as the CLI, a factory panel with a live pipeline graph and checkpoint approval, a settings page that replaces `/config`, an activity viewer, light and dark themes, and keyboard shortcuts (`Ctrl/Cmd+S` save, `Ctrl/Cmd+P` open file, `Ctrl/Cmd+Shift+P` commands, ``Ctrl+` `` terminal, `Ctrl/Cmd+L` chat).
+
+Security: the server binds `127.0.0.1` only (no option to change it), requires a random per-launch token (exchanged for an `HttpOnly` `SameSite=Strict` cookie), checks `Host` and `Origin`, sends a strict Content-Security-Policy, limits request sizes, routes every file path through the symlink-safe workspace check, and never sends API keys to the browser. The terminal and agent shell follow the `shell` permission. Node is not needed to run the IDE; the Monaco and xterm.js assets are vendored (`scripts/vendor_assets.py` refreshes them). Browser check: `python scripts/ui_check.py` (Playwright in `/tmp`). See `docs/ide-design.md`.
+
+![Editor](docs/images/ide-editor.png)
+![Factory](docs/images/ide-factory.png)
+
 ## Install
 
 Requires Python 3.10 or newer.

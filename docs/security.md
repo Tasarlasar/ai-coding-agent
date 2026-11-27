@@ -19,3 +19,12 @@ This is a local, single-user tool. The limits below are known and accepted.
 - **Cancellation is cooperative.** A model call that is already running finishes first (up to the 120 s LiteLLM timeout). A second Ctrl-C exits at once and may leave a run half written, which `--resume` can continue.
 - **No secrets in artifacts.** Event text, reports and `.factory/` files are scrubbed with the same exact-match rules as Project 1.
 
+
+## IDE (Project 2)
+- The server binds 127.0.0.1 only. Every request needs the session cookie obtained with a random launch token (256 bits, constant-time compare, reusable for 30 s from the first peer, then spent). Repeated failures return 429.
+- `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding). Non-GET requests and WebSocket upgrades need a matching `Origin`; `Sec-Fetch-Site: cross-site` is refused.
+- CSP: scripts only from the same origin, no `unsafe-eval`, no inline scripts; `style-src` allows inline styles because Monaco and xterm.js inject them. Agent and artifact text is rendered with `textContent` or an escaping Markdown renderer.
+- File API paths use `Workspace.resolve`; `.agent/` and `.factory/` are read-only from the explorer. Deleting a symlink never deletes its target.
+- API keys are write-only: `GET /api/settings` returns only whether a key exists. Workspace scope cannot save `model`, `api_base` or keys.
+- The terminal is an interactive shell. It only opens after the user asks and follows the `shell` permission, but commands typed in it are outside the agent's tool sandbox. Its environment has secret-looking variables removed.
+- Limits: the permission broker denies on timeout (120 s) or when the browser disconnects. Change records for hunk review live in memory (200 records) and are lost on restart. Factory writes are not captured as hunks (only chat writes); they appear in the activity viewer.

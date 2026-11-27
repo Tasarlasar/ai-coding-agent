@@ -104,3 +104,5 @@ Decision: the stage order is configuration, and a dependency graph lets ready ta
 ## 14. Project 2: bounded debugging and human checkpoints
 Decision: the test, debug, retest loop stops after 5 rounds (configurable), and checkpoints after requirements and design are on by default. Alternative: loop until the tests pass, which can burn tokens indefinitely. Cost: a hard problem may stop unsolved, and the report then shows the failing output.
 
+## 15. Project 2: a local web app for the IDE
+Decision: `python -m agent ide` runs an aiohttp server on 127.0.0.1 and a browser UI with vendored Monaco and xterm.js, using WebSocket for live events. Alternatives: Electron or Tauri (extra toolchain and packaging), a VS Code extension (needs VS Code, harder to test), a terminal UI (no editor, graph or diff). Cost: the UI lives in a browser tab, and security needs care (token, Origin and Host checks, CSP). The frontend is plain ES modules with no build step, so only maintainers need Node, once, to refresh vendored files.

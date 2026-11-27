@@ -60,6 +60,7 @@ function listDir(dir, depth, out) {
 function render() {
   if (!host) return;
   const tree = host.querySelector('.tree');
+  if (!tree) return;  // the side panel switched to another view
   clear(tree);
   const rows = [];
   listDir('.', 0, rows);
