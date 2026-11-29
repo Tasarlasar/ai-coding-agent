@@ -26,7 +26,7 @@ export function openPalette(title, items, onPick) {
       else if (e.key === 'Escape') close(null);
     });
     draw();
-    setTimeout(() => input.focus(), 0);
+    queueMicrotask(() => input.focus());   // focus as soon as the modal is attached, so a quick Escape still closes it
     return h('div', { class: 'dialog' }, input, list);
   });
 }

@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent IDE</title>
+<link rel="stylesheet" href="/static/css/tokens-dark.css">
+<link rel="stylesheet" href="/static/css/tokens-light.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/shell.css">
 <link rel="stylesheet" href="/static/css/app.css">
 <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
 <link rel="stylesheet" data-name="vs/editor/editor.main" href="/static/vendor/monaco/vs/editor/editor.main.css">
@@ -14,7 +18,7 @@
 </head>
 <body>
 <div id="app">
-  <header id="topbar">
+  <header id="topbar" role="banner">
     <div class="brand"><span class="logo">◆</span> <span id="ws-name">Agent IDE</span></div>
     <div class="spacer"></div>
     <div id="usage" title="Context tokens used / budget"><div class="bar"><div class="fill" id="usage-fill"></div></div><span id="usage-text">context n/a</span></div>
@@ -23,15 +27,10 @@
     <button id="btn-theme" class="ghost" title="Toggle light/dark theme">Theme</button>
   </header>
   <div id="banner" class="banner hidden"></div>
-  <nav id="rail">
-    <button data-view="explorer" class="rail-btn active" title="Explorer">Files</button>
-    <button data-view="factory" class="rail-btn" title="Software factory">Factory</button>
-    <button data-view="activity" class="rail-btn" title="Change log and runs">Activity</button>
-    <button data-view="settings" class="rail-btn" title="Settings">Settings</button>
-  </nav>
-  <aside id="side"></aside>
+  <nav id="rail" aria-label="Activity bar"></nav>
+  <aside id="side" aria-label="Side bar"></aside>
   <main id="center">
-    <div id="tabs"></div>
+    <div id="tabs" role="tablist" aria-label="Open editors"></div>
     <div id="conflict" class="banner hidden"></div>
     <div id="stage">
       <div id="editor-host" class="hidden"></div>
@@ -43,18 +42,20 @@
       </div>
       <div id="view" class="hidden"></div>
     </div>
-    <section id="bottom">
-      <div id="bottom-tabs">
-        <button data-panel="terminal" class="btab active">Terminal</button>
-        <button data-panel="changes" class="btab">Changes <span id="changes-count" class="pill hidden">0</span></button>
-        <div class="spacer"></div>
-        <button id="bottom-close" class="ghost small" title="Hide panel">Hide</button>
-      </div>
-      <div id="panel-terminal" class="panel"></div>
-      <div id="panel-changes" class="panel hidden"></div>
+    <section id="bottom" aria-label="Panel">
+      <div id="sash-panel" class="sash h" role="separator" aria-orientation="horizontal" aria-label="Resize panel" tabindex="0"></div>
+      <div id="bottom-tabs" role="tablist" aria-label="Panel tabs"></div>
+      <div id="panel-terminal" class="panel" role="tabpanel"></div>
+      <div id="panel-problems" class="panel hidden" role="tabpanel"></div>
+      <div id="panel-output" class="panel hidden" role="tabpanel"></div>
+      <div id="panel-changes" class="panel hidden" role="tabpanel"></div>
+      <div id="panel-factory" class="panel hidden" role="tabpanel"></div>
     </section>
   </main>
-  <aside id="chat"></aside>
+  <aside id="chat" aria-label="Agent chat"></aside>
+  <div id="sash-side" class="sash v" role="separator" aria-orientation="vertical" aria-label="Resize side bar" tabindex="0"></div>
+  <div id="sash-chat" class="sash v" role="separator" aria-orientation="vertical" aria-label="Resize agent chat" tabindex="0"></div>
+  <footer id="statusbar" role="status" aria-label="Status bar"></footer>
 </div>
 <div id="toasts"></div>
 <div id="modal-root"></div>

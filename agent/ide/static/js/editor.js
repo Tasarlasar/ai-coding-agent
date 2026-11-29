@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { $, clear, confirmBox, h, toast } from './dom.js';
 import { renderInto } from './markdown.js';
+import { defineMonacoThemes, themeById } from './services/themes.js';
 import { app, store } from './store.js';
 
 let monaco = null;
@@ -24,15 +25,18 @@ function loadMonaco() {
   return monacoPromise;
 }
 
-function monacoTheme(theme) { return theme === 'light' ? 'vs' : 'vs-dark'; }
+function monacoTheme(theme) { return themeById(theme).monaco; }
+let cursorCb = null;
 
 export const editorApi = {
   async init(theme) {
     await loadMonaco();
+    defineMonacoThemes(monaco);
     instance = monaco.editor.create($('#editor-host'), {
-      automaticLayout: true, minimap: { enabled: false }, fontSize: 13, theme: monacoTheme(theme),
+      automaticLayout: true, minimap: { enabled: false }, fontSize: 13, fontFamily: 'Menlo, Monaco, "Cascadia Code", "SF Mono", Consolas, "DejaVu Sans Mono", "Courier New", monospace', theme: monacoTheme(theme),
       scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 4,
     });
+    instance.onDidChangeCursorPosition((e) => { if (cursorCb) cursorCb(e.position); });
     instance.onDidChangeModelContent(() => {
       if (suppress) return;
       const t = activeTab();
@@ -40,6 +44,7 @@ export const editorApi = {
     });
     return instance;
   },
+  onCursor(fn) { cursorCb = fn; },
   setTheme(theme) { if (monaco) monaco.editor.setTheme(monacoTheme(theme)); },
   getValue() { return instance ? instance.getValue() : ''; },
   setReadOnly(flag) { if (instance) instance.updateOptions({ readOnly: flag }); },
@@ -115,7 +120,7 @@ export function activate(path) {
   store.set({ active: path });
   const tab = activeTab();
   if (!tab) { showEditor(false); renderTabs(); return; }
-  if (store.get().view !== 'explorer') app.setView('explorer');
+  if (['factory', 'settings', 'activity', 'diff'].includes(store.get().view)) app.setView('explorer');
   previewOn = false;
   suppress = true;
   instance.setModel(modelFor(tab));

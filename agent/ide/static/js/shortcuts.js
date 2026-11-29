@@ -10,6 +10,8 @@ export function installShortcuts(actions) {
     else if (mod && !e.shiftKey && key === 'p') { e.preventDefault(); actions.quickOpen(); }
     else if (mod && e.shiftKey && key === 'p') { e.preventDefault(); actions.commands(); }
     else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); actions.terminal(); }
+    else if (mod && !e.shiftKey && key === 'b') { e.preventDefault(); actions.toggleSide(); }
+    else if (mod && !e.shiftKey && key === 'j') { e.preventDefault(); actions.togglePanel(); }
     else if (mod && !e.shiftKey && key === 'l') { e.preventDefault(); actions.focusChat(); }
     else if (e.key === 'Escape' && !modalOpen() && document.activeElement && document.activeElement.id === 'chat-input') actions.stop();
   });

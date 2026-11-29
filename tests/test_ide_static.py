@@ -10,7 +10,8 @@ from tests.ide_helpers import run, running
 
 STATIC = Path(__file__).resolve().parent.parent / "agent" / "ide" / "static"
 VENDOR = STATIC / "vendor"
-OWN = [STATIC / "index.html", *STATIC.glob("js/*.js"), *STATIC.glob("css/*.css")]
+JS_FILES = sorted((STATIC / "js").rglob("*.js"))
+OWN = [STATIC / "index.html", *JS_FILES, *STATIC.glob("css/*.css")]
 
 
 def test_vendor_files_exist():
@@ -33,9 +34,9 @@ def test_index_references_exist():
 
 
 def test_every_js_import_exists():
-    for js in STATIC.glob("js/*.js"):
-        for target in re.findall(r"from '\./([\w-]+\.js)'", js.read_text()):
-            assert (STATIC / "js" / target).is_file(), (js.name, target)
+    for js in JS_FILES:
+        for target in re.findall(r"from '(\.{1,2}/[\w./-]+\.js)'", js.read_text()):
+            assert (js.parent / target).resolve().is_file(), (js.name, target)
 
 
 def test_no_external_urls_in_own_files():
@@ -46,7 +47,7 @@ def test_no_external_urls_in_own_files():
 
 
 def test_no_inner_html_assignment_outside_markdown():
-    for f in STATIC.glob("js/*.js"):
+    for f in JS_FILES:
         if f.name != "markdown.js":
             assert not re.search(r"innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write", f.read_text()), f.name
 
@@ -59,7 +60,7 @@ def test_no_inline_scripts_or_handlers():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_js_syntax_with_node():
-    for f in STATIC.glob("js/*.js"):
+    for f in JS_FILES:
         r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
         assert r.returncode == 0, (f.name, r.stderr)
 
@@ -67,7 +68,8 @@ def test_js_syntax_with_node():
 def test_index_and_assets_served_with_csp(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
-            for path, ctype in (("/", "text/html"), ("/static/js/main.js", "javascript"), ("/static/css/app.css", "text/css"),
+            for path, ctype in (("/", "text/html"), ("/static/js/main.js", "javascript"), ("/static/css/app.css", "text/css"), ("/static/css/tokens-dark.css", "text/css"),
+                                ("/static/js/shell/layout.js", "javascript"),
                                 ("/static/vendor/monaco/vs/loader.js", "javascript")):
                 async with s.get(base + path) as r:
                     assert r.status == 200, path
@@ -85,3 +87,19 @@ def test_packaging_includes_static():
     assert importlib.resources.files("agent.ide").joinpath("static", "index.html").is_file()
     text = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
     assert '"agent.ide"' in text and "static/vendor" in text and "aiohttp" in text
+
+
+def test_colors_only_in_token_files():
+    """Components use var(--vscode-*); hex and rgb colors live in the two tokens files."""
+    for f in [*STATIC.glob("css/*.css"), *JS_FILES]:
+        if f.name.startswith("tokens-"):
+            continue
+        text = f.read_text()
+        assert not re.search(r"(?<![\w&])#[0-9a-fA-F]{3,8}\b", text), f.name
+        assert "rgb(" not in text and "rgba(" not in text, f.name
+
+
+def test_token_files_define_the_same_names():
+    names = lambda p: set(re.findall(r"--vscode-[\w-]+", (STATIC / "css" / p).read_text()))
+    assert names("tokens-dark.css") == names("tokens-light.css")
+    assert len(names("tokens-dark.css")) > 60

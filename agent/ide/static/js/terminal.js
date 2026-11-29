@@ -1,5 +1,6 @@
 // Integrated terminal: xterm.js over /ws/terminal. The shell runs on the server, in the workspace.
 import { $, clear, h, toast } from './dom.js';
+import { readXtermTheme } from './services/themes.js';
 import { store } from './store.js';
 
 let term = null;
@@ -23,7 +24,7 @@ export function openTerminal() {
     host.append(h('div', { class: 'empty', text: 'The terminal library did not load.' }));
     return;
   }
-  term = new window.Terminal({ cursorBlink: true, fontSize: 13, fontFamily: 'Menlo, Consolas, monospace', theme: { background: '#111111' } });
+  term = new window.Terminal({ cursorBlink: true, fontSize: 13, fontFamily: 'Menlo, Monaco, "Cascadia Code", "SF Mono", Consolas, "DejaVu Sans Mono", "Courier New", monospace', theme: readXtermTheme() });
   fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   const mount = h('div', { style: 'height:100%' });
@@ -56,4 +57,5 @@ function showRestart() {
   host.append(bar);
 }
 
+export function setTerminalTheme() { if (term) term.options.theme = readXtermTheme(); }
 export function focusTerminal() { if (term) term.focus(); }
