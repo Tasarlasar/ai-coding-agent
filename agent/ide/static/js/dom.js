@@ -46,13 +46,16 @@ export function clear(el) {
 
 export function $(sel, root = document) { return root.querySelector(sel); }
 
-export function toast(message, kind = 'info', ms = 5000) {
-  const root = $('#toasts');
+// shell/toast.js installs the real implementation (icons, actions, history); this fallback keeps early calls working.
+let toastSink = null;
+export function setToastSink(fn) { toastSink = fn; }
+export function toast(message, kind = 'info', ms, actions) {
+  if (toastSink) return toastSink(message, kind, ms, actions);
   const el = h('div', { class: `toast ${kind}`, text: message });
-  root.append(el);
-  setTimeout(() => el.remove(), ms);
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), ms || 5000);
+  return el;
 }
-
 // ---- dialogs ----
 let openCount = 0;
 

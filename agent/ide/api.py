@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from agent.ide import activity, runs
+from agent.ide import activity, runs, search as searching
 from agent.ide.changes import ChangeStore
 from agent.ide.chat import ChatSession, PermissionBroker
 from agent.ide.factory_bridge import FactoryService
@@ -233,7 +233,20 @@ def register(app: web.Application, server: "IdeServer") -> None:
         entries = activity.read_changes_filtered(ws, q.get("role") or None, q.get("run") or None, limit)
         return web.json_response({"entries": entries, "runs": runs.list_runs(ws)})
 
+    @_guard
+    async def search_get(request: web.Request) -> web.Response:
+        q = request.query
+        on = lambda k: q.get(k) in ("1", "true")
+        n = _int(q.get("max"), searching.DEFAULT_RESULTS, 1, searching.MAX_RESULTS)
+        args = (ws, q.get("q", ""), on("regex"), on("case"), on("word"), q.get("include"), q.get("exclude"), n)
+        return web.json_response(await asyncio.get_running_loop().run_in_executor(None, searching.search, *args))
+    @_guard
+    async def files_list(request: web.Request) -> web.Response:
+        limit = _int(request.query.get("limit"), searching.MAX_LIST, 1, searching.MAX_LIST)
+        return web.json_response(await asyncio.get_running_loop().run_in_executor(None, searching.list_files, ws, limit))
     app.router.add_get("/", index)
+    app.router.add_get("/api/search", search_get)
+    app.router.add_get("/api/files/list", files_list)
     app.router.add_get("/ws", svc.hub.handler)
     app.router.add_get("/ws/terminal", svc.terminal.handler)
     app.router.add_get("/api/settings", settings_get)

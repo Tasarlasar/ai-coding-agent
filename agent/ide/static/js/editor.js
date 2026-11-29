@@ -64,7 +64,13 @@ export const editorApi = {
     diffEditor.setModel({ original, modified });
     return () => { if (diffEditor) { diffEditor.dispose(); diffEditor = null; } original.dispose(); modified.dispose(); };
   },
-  revealLine(line) { const e = activeEditor(); if (e) { e.revealLineInCenter(line); e.setPosition({ lineNumber: line, column: 1 }); } },
+  revealLine(line, col, len) {
+    const e = activeEditor();
+    if (!e) return;
+    e.revealLineInCenter(line);
+    if (col && len) e.setSelection({ startLineNumber: line, startColumn: col, endLineNumber: line, endColumn: col + len });
+    else e.setPosition({ lineNumber: line, column: col || 1 });
+  },
 };
 // ---- documents and models ----
 const makeDoc = (file) => ({ path: file.path, language: file.language, readonly: file.readonly, etag: file.etag, dirty: false, text: file.content, savedVersion: 0 });
@@ -346,7 +352,7 @@ export async function openFile(path, line, opts = {}) {
   }
   apply(T.openTab(state, state.activeGroup, path, { preview }), { cleanup: false });
   if (opts.focus ?? !preview) focusEditor();
-  if (line) editorApi.revealLine(line);
+  if (line) editorApi.revealLine(line, opts.col, opts.len);
 }
 export function pinFile(path) {
   const g = state.groups.find((x) => x.tabs.some((t) => t.path === path && t.preview));

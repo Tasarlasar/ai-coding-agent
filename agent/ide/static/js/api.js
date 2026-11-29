@@ -14,8 +14,8 @@ function explain(status) {
   return `Request failed (${status}).`;
 }
 
-async function request(method, url, body) {
-  const opt = { method, headers: {}, credentials: 'same-origin' };
+async function request(method, url, body, signal) {
+  const opt = { method, headers: {}, credentials: 'same-origin', signal };
   if (body !== undefined) {
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(body);
@@ -24,6 +24,7 @@ async function request(method, url, body) {
   try {
     res = await fetch(url, opt);
   } catch (e) {
+    if (e && e.name === 'AbortError') throw e;
     throw new ApiError(0, 'network', 'Cannot reach the IDE server. Is it still running?');
   }
   let data = null;
@@ -54,5 +55,7 @@ export const api = {
   runs: () => request('GET', '/api/factory/runs'),
   run: (id) => request('GET', `/api/factory/runs/${encodeURIComponent(id)}`),
   activity: (params) => request('GET', '/api/activity' + q(params || {})),
+  listFiles: () => request('GET', '/api/files/list'),
+  search: (params, signal) => request('GET', '/api/search' + q(params), undefined, signal),
   usage: () => request('GET', '/api/usage'),
 };

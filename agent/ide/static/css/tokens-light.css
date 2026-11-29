@@ -61,6 +61,7 @@ html[data-theme="light"] {
   --vscode-button-foreground: #ffffff;
   --vscode-button-hoverBackground: #0258a8;
   --vscode-button-secondaryBackground: #e5e5e5;
+  --vscode-editor-findMatchHighlightBackground: #ea5c0055;
   --vscode-list-hoverBackground: #f2f2f2;
   --vscode-list-activeSelectionBackground: #e8e8e8;
   --vscode-list-activeSelectionForeground: #000000;

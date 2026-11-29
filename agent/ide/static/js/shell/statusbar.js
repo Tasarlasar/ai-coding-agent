@@ -2,7 +2,7 @@
 import { clear, h } from '../dom.js';
 import { icon } from '../services/icons.js';
 const LEFT = ['ws', 'branch', 'problems'];
-const RIGHT = ['pos', 'spaces', 'enc', 'eol', 'lang', 'model', 'agent', 'theme', 'conn'];
+const RIGHT = ['pos', 'spaces', 'enc', 'eol', 'lang', 'model', 'agent', 'theme', 'conn', 'bell'];
 const items = new Map();
 export function mountStatusBar(el, handlers = {}) {
   clear(el);
@@ -25,6 +25,7 @@ export function mountStatusBar(el, handlers = {}) {
   setStatus('agent', { icon: 'pulse', text: 'Agent idle', title: 'Agent state' });
   setStatus('theme', { text: 'Dark Modern', title: 'Color theme (click to toggle)' });
   setStatus('conn', { text: 'connecting', title: 'Server connection' });
+  setStatus('bell', { icon: 'bell', text: '', title: 'Notifications' });
 }
 export function setStatus(id, { text, title, icon: name, hidden = false }) {
   const node = items.get(id);

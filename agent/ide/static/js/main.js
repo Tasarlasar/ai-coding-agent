@@ -4,10 +4,10 @@ import { api } from './api.js';
 import { focusChat, mountChat, onChatEvent, restoreChat, stopChat } from './chat.js';
 import { disposeDiffView, refreshChanges, renderChanges } from './diff.js';
 import { $, clear, h, toast } from './dom.js';
-import { activate, activeTab, closeActiveTab, cycleTab, editorApi, findInEditor, focusGroupNumber, gotoLine, onFsChanged, renderTabs, restoreTabs, saveActive, splitEditor, statusActions } from './editor.js';
+import { activate, activeTab, closeActiveTab, cycleTab, editorApi, findInEditor, focusGroupNumber, gotoLine, onFsChanged, openFile, openPaths, renderTabs, restoreTabs, saveActive, splitEditor, statusActions } from './editor.js';
 import { explorerApi } from './explorer.js';
 import { applySnapshot, mountFactorySide, onFactoryEvent, renderFactoryView, unmountFactorySide } from './factory.js';
-import { openPalette } from './palette.js';
+import { focusSearch, mountSearch, unmountSearch } from './search.js';
 import { pendingTotal, recordedToast, waitingToast } from './review.js';
 import { onPermissionRequest, onPermissionResolved, restorePermissions } from './permissions.js';
 import { showSettings } from './settings.js';
@@ -16,6 +16,11 @@ import { app, store } from './store.js';
 import { openTerminal, terminalOpen, focusTerminal, setTerminalTheme } from './terminal.js';
 import { THEMES, applyTheme, bindWorkspace, currentTheme, onThemeChange, toggleTheme } from './services/themes.js';
 import { createPersist } from './services/persist.js';
+import * as commands from './services/commands.js';
+import { invalidateFiles, workspaceFiles } from './services/files-index.js';
+import { progress } from './shell/progress.js';
+import { openQuickInput } from './shell/quickinput.js';
+import { mountToasts, toggleCenter } from './shell/toast.js';
 import { mountActivityBar, setActive, setBadge, setPressed } from './shell/activitybar.js';
 import { DEFAULTS } from './lib/layout-math.js';
 import { getLayout, mountLayout, updateLayout } from './shell/layout.js';
@@ -41,9 +46,10 @@ function setConn(status) {
 }
 
 let chatRunning = false;
+function setChatRunning(on) { chatRunning = on; progress.set('chat', on); }
 function onIdeEvent(ev) {
   const d = ev.data || {};
-  if (ev.type === 'fs_changed') { explorerApi.refresh(); onFsChanged(d.paths || []); }
+  if (ev.type === 'fs_changed') { invalidateFiles(); explorerApi.refresh(); onFsChanged(d.paths || []); }
   else if (ev.type === 'change_recorded') { refreshChanges(); const t = recordedToast(d); if (t) toast(t, 'info', 4000); }
   else if (ev.type === 'permission_request') { onPermissionRequest(d); store.set({ agent: 'waiting' }); }
   else if (ev.type === 'permission_resolved') { onPermissionResolved(d); store.set({ agent: chatRunning ? 'thinking' : 'idle' }); }
@@ -52,8 +58,8 @@ function onIdeEvent(ev) {
 function onEvent(ev) {
   if (ev.run_id.startsWith('chat-')) {
     onChatEvent(ev);
-    if (ev.type === 'chat_started') { chatRunning = true; store.set({ agent: 'thinking' }); }
-    else if (ev.type === 'done') { chatRunning = false; store.set({ agent: 'idle' }); }
+    if (ev.type === 'chat_started') { setChatRunning(true); store.set({ agent: 'thinking' }); }
+    else if (ev.type === 'done') { setChatRunning(false); store.set({ agent: 'idle' }); }
   }
   else if (ev.run_id === 'ide') onIdeEvent(ev);
   else onFactoryEvent(ev);
@@ -65,7 +71,7 @@ function onEvent(ev) {
 
 function onSnapshot(snap) {
   restoreChat(snap.chat);
-  chatRunning = Boolean(snap.chat && snap.chat.running);
+  setChatRunning(Boolean(snap.chat && snap.chat.running));
   store.set({ agent: chatRunning ? 'thinking' : 'idle' });
   applySnapshot(snap.factory);
   restorePermissions(snap.permissions);
@@ -89,10 +95,11 @@ function setView(name) {
   const side = clear($('#side'));
   const center = $('#view');
   unmountFactorySide();
+  unmountSearch();
   if (name !== 'diff') disposeDiffView();
   if (EDITOR_VIEWS.has(name) || name === 'diff') {
     if (name === 'explorer' || name === 'diff') explorerApi.mount(side);
-    else if (name === 'search') stubView(side, 'Search', h('input', { type: 'text', disabled: true, placeholder: 'Search (not available yet)', 'aria-label': 'Search' }), 'Workspace search is not available yet. Use Go to file (Ctrl/Cmd+P) to find files by name.');
+    else if (name === 'search') mountSearch(side);
     else stubView(side, 'Source Control', `${store.get().changes.length} file(s) changed by agents.`,
       h('button', { class: 'small', text: 'Open Changes panel', onclick: () => showPanel('changes') }),
       h('button', { class: 'small', text: 'Show agent activity', onclick: () => setView('activity') }));
@@ -147,35 +154,82 @@ function toggleTerminal() {
   showPanel('terminal');
   if (!terminalOpen()) openTerminal(); else focusTerminal();
 }
-async function quickOpen() {
-  const files = await explorerApi.listFiles();
-  openPalette('Go to file...', files.map((p) => ({ label: p, value: p })), (p) => import('./editor.js').then((m) => m.openFile(p)));
+const isZen = () => $('#app').classList.contains('zen');
+function toggleZen() {
+  $('#app').classList.toggle('zen');
+  window.dispatchEvent(new Event('resize'));
+  if (isZen()) toast('Zen Mode: press Esc twice to exit.', 'info', 3000);
 }
-
-function commands() {
-  const items = [
-    ['Save file', () => saveActive()], ['View: Split Editor Right', () => splitEditor('right')], ['View: Split Editor Down', () => splitEditor('down')],
-    ['View: Close Editor', closeActiveTab], ['View: Open Next Editor', () => cycleTab(1)], ['View: Open Previous Editor', () => cycleTab(-1)],
-    ['View: Focus First Editor Group', () => focusGroupNumber(1)], ['View: Focus Second Editor Group', () => focusGroupNumber(2)], ['View: Focus Third Editor Group', () => focusGroupNumber(3)],
-    ['Go to Line/Column...', gotoLine], ['Find in File', () => findInEditor(false)], ['Replace in File', () => findInEditor(true)],
-    ['Change Language Mode', statusActions.pickLanguage], ['Change End of Line Sequence', statusActions.toggleEol], ['Change Indentation', statusActions.pickSpaces], ['Go to file...', quickOpen], ['View: Toggle Terminal', toggleTerminal],
-    ['View: Toggle Side Bar', toggleSide], ['View: Toggle Panel', togglePanel], ['View: Toggle Agent Chat', toggleChat],
-    ['View: Reset Layout', () => { updateLayout({ ...DEFAULTS, view: store.get().view }); setActive(RAIL_OF[store.get().view] || store.get().view); setPressed('chat', true); }],
-    ...THEMES.map((t) => [`Preferences: Color Theme: ${t.label}`, () => applyTheme(t.id)]),
-    ['Preferences: Toggle light/dark theme', toggleTheme],
-    ['View: Show Explorer', () => selectView('explorer')], ['View: Show Search', () => selectView('search')], ['View: Show Source Control', () => selectView('scm')],
-    ['View: Show Run and Factory', () => selectView('factory')], ['View: Show Settings', () => selectView('settings')], ['View: Show Activity', () => selectView('activity')],
-    ['New file', () => explorerApi.createNode('file')], ['New folder', () => explorerApi.createNode('dir')],
-    ['Reveal active file in Explorer', () => { const t = activeTab(); if (t) { selectView('explorer'); explorerApi.reveal(t.path); } }], ['Focus agent chat', focusChat], ['Stop running task', stopChat],
-  ];
-  openPalette('Type a command...', items.map(([label, fn]) => ({ label, value: fn })), (fn) => fn());
+const quickDeps = {
+  files: () => cachedFiles, openPaths,
+  openFile: (path, line, col) => openFile(path, line || undefined, { col: col || undefined }),
+  gotoLine: (line, col) => { if (!activeTab()) { toast('Open a file first to go to a line.', 'info', 3000); return; } editorApi.revealLine(line, col || 1); },
+};
+let cachedFiles = [];
+// Opens at once (typing right after the shortcut must not be lost); the file list fills in when it arrives.
+function showQuickInput(initial) {
+  openQuickInput(initial, quickDeps);
+  workspaceFiles().then((files) => {
+    cachedFiles = files;
+    const input = $('.qp-input');
+    if (input) input.dispatchEvent(new Event('input'));
+  }).catch((e) => toast(e.message, 'error'));
+}
+const quickOpen = () => showQuickInput('');
+const commandPalette = () => showQuickInput('>');
+const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '');
+function reg(title, run, keys, opts) { commands.register({ id: slug(title), title, run, keys, ...opts }); }
+function registerCommands() {
+  const hint = { hint: true };
+  reg('Save file', () => saveActive(), 'mod+s');
+  reg('Go to file...', quickOpen, 'mod+p', { recent: false });
+  reg('Show All Commands', commandPalette, 'mod+shift+p', { recent: false });
+  reg('View: Toggle Terminal', toggleTerminal, 'ctrl+`');
+  reg('View: Toggle Side Bar', toggleSide, 'mod+b');
+  reg('View: Toggle Panel', togglePanel, 'mod+j');
+  reg('View: Toggle Agent Chat', toggleChat);
+  reg('View: Toggle Zen Mode', toggleZen, 'mod+k z');
+  reg('View: Show Explorer', () => selectView('explorer'), 'mod+shift+e');
+  reg('View: Show Search', () => { selectView('search'); focusSearch(); }, 'mod+shift+f');
+  reg('Search: Find in Files', () => { selectView('search'); focusSearch(); });
+  reg('View: Show Source Control', () => selectView('scm'), 'mod+shift+g');
+  reg('View: Show Run and Factory', () => selectView('factory'));
+  reg('View: Show Settings', () => selectView('settings'));
+  reg('View: Show Activity', () => selectView('activity'));
+  reg('Focus agent chat', focusChat, 'mod+l');
+  reg('Stop running task', stopChat);
+  reg('Notifications: Show Notifications', toggleCenter);
+  reg('View: Split Editor Right', () => splitEditor('right'), 'mod+\\', hint);
+  reg('View: Split Editor Down', () => splitEditor('down'));
+  reg('View: Close Editor', closeActiveTab, 'mod+w', hint);
+  reg('View: Open Next Editor', () => cycleTab(1), 'ctrl+tab', hint);
+  reg('View: Open Previous Editor', () => cycleTab(-1));
+  [1, 2, 3].forEach((n) => reg(`View: Focus ${['First', 'Second', 'Third'][n - 1]} Editor Group`, () => focusGroupNumber(n), `mod+${n}`, hint));
+  reg('Go to Line/Column...', gotoLine, 'ctrl+g', hint);
+  reg('Find in File', () => findInEditor(false), 'mod+f', hint);
+  reg('Replace in File', () => findInEditor(true), 'mod+h', hint);
+  reg('Change Language Mode', statusActions.pickLanguage);
+  reg('Change End of Line Sequence', statusActions.toggleEol);
+  reg('Change Indentation', statusActions.pickSpaces);
+  reg('View: Reset Layout', () => { updateLayout({ ...DEFAULTS, view: store.get().view }); setActive(RAIL_OF[store.get().view] || store.get().view); setPressed('chat', true); });
+  THEMES.forEach((t) => reg(`Preferences: Color Theme: ${t.label}`, () => applyTheme(t.id)));
+  reg('Preferences: Toggle light/dark theme', toggleTheme);
+  reg('New file', () => explorerApi.createNode('file'));
+  reg('New folder', () => explorerApi.createNode('dir'));
+  reg('Reveal active file in Explorer', () => { const t = activeTab(); if (t) { selectView('explorer'); explorerApi.reveal(t.path); } }, null, { when: () => Boolean(activeTab()) });
 }
 function selectView(name) { updateLayout({ sideVisible: true }); setView(name); }
 function refreshModel() {
   api.settings().then((d) => setStatus('model', { text: `model: ${(d.settings && d.settings.model) || 'default'}`, title: 'Model (click to open settings)' })).catch(() => {});
 }
+let lastEsc = 0;
+function onEscape() {
+  if (isZen()) { const now = Date.now(); if (now - lastEsc < 700) { toggleZen(); lastEsc = 0; } else lastEsc = now; return; }
+  if (document.activeElement && document.activeElement.id === 'chat-input') stopChat();
+}
 function syncStatus() {
   const s = store.get();
+  progress.set('factory', Boolean(s.factory && s.factory.live));
   const agent = s.agent !== 'idle' ? s.agent : (s.factory && s.factory.live ? 'thinking' : 'idle');
   setStatus('agent', { icon: 'pulse', text: agentLabel(agent), title: 'Agent state (click to focus chat)' });
   setBadge('scm', pendingTotal(s.changes));
@@ -190,11 +244,13 @@ async function boot() {
   mountActivityBar($('#rail'), selectActivity);
   mountStatusBar($('#statusbar'), { theme: toggleTheme, problems: () => showPanel('problems'), conn: null, ws: () => selectView('explorer'),
     branch: () => toast('Source control integration is not available yet.', 'info', 3000), pos: statusActions.gotoLine, spaces: statusActions.pickSpaces, eol: statusActions.toggleEol,
-    lang: statusActions.pickLanguage, model: () => selectView('settings'), agent: focusChat });
+    lang: statusActions.pickLanguage, model: () => selectView('settings'), agent: focusChat, bell: toggleCenter });
+  mountToasts((unread, total) => setStatus('bell', { icon: 'bell', text: unread ? String(unread) : '', title: total ? `Notifications (${unread} new)` : 'No notifications' }));
   $('#btn-theme').addEventListener('click', toggleTheme);
-  $('#btn-palette').addEventListener('click', commands);
+  $('#btn-palette').addEventListener('click', commandPalette);
   $('#empty-new').addEventListener('click', () => explorerApi.createNode('file'));
-  installShortcuts({ save: saveActive, quickOpen, commands, terminal: toggleTerminal, focusChat, stop: stopChat, toggleSide, togglePanel });
+  registerCommands();
+  installShortcuts({ onEscape });
   try {
     store.set({ workspace: await api.workspace() });
   } catch (e) { toast(e.message, 'error'); }
@@ -203,10 +259,12 @@ async function boot() {
   document.title = `${wsName} · Agent IDE`;
   setStatus('ws', { icon: 'remote', text: wsName, title: 'Workspace' });
   persist = createPersist(localStorage, wsName);
+  commands.setRecent(persist.get('recent', []), (ids) => persist.set('recent', ids));
   explorerApi.setPersist(persist);
   editorApi.setPersist(persist);
   app.reveal = (path) => { selectView('explorer'); explorerApi.reveal(path); };
   refreshModel();
+  workspaceFiles().then((f) => { cachedFiles = f; }).catch(() => {});   // warm the quick open index
   bindWorkspace(wsName);
   onThemeChange(onTheme);
   applyTheme(currentTheme());

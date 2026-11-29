@@ -1,0 +1,50 @@
+/* Quick input (quick open, command palette), notifications, progress bar, Search view and zen mode. */
+.dialog.quick { padding: 0; gap: 0; width: min(600px, 94vw); background: var(--vscode-editorWidget-background, var(--bg2)); border-color: var(--vscode-widget-border, var(--border)); border-radius: 6px; overflow: hidden; }
+.qp-input { margin: 6px; border-radius: 3px; background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); padding: 4px 8px; height: 26px; }
+.dialog.quick .palette-list { max-height: min(340px, 50vh); padding: 0 0 4px; }
+.dialog.quick .palette-item { display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 22px; line-height: 22px; border-radius: 0; white-space: nowrap; }
+.dialog.quick .palette-item:hover { background: var(--vscode-list-hoverBackground); }
+.dialog.quick .palette-item.sel { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.pi-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.pi-hint { color: var(--vscode-descriptionForeground); font-size: 11px; flex: none; }
+.pi-keys { flex: none; font-size: 11px; }
+.hl { color: var(--vscode-textLink-foreground); font-weight: 600; }
+.palette-empty { padding: 6px 12px; color: var(--vscode-descriptionForeground); }
+/* notifications */
+.toast { display: flex; align-items: flex-start; gap: 8px; background: var(--vscode-editorWidget-background, var(--bg3)); border-left-width: 4px; }
+.toast .icon { flex: none; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.toast.info .icon { color: var(--vscode-textLink-foreground); } .toast.warning .icon { color: var(--vscode-editorWarning-foreground); } .toast.error .icon { color: var(--err); } .toast.ok .icon, .toast.success .icon { color: var(--ok); }
+.toast.warning { border-left-color: var(--vscode-editorWarning-foreground); } .toast.success { border-left-color: var(--ok); }
+.toast-body { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; word-break: break-word; }
+.toast-actions { display: flex; gap: 6px; }
+.toast-close { padding: 2px 4px; border: 0; background: transparent; line-height: 0; }
+.toast-close .icon { margin: 0; }
+.notif-center { position: fixed; right: 12px; bottom: 28px; width: min(420px, 94vw); max-height: 60vh; overflow: auto; z-index: 70; background: var(--vscode-editorWidget-background, var(--bg2)); border: 1px solid var(--vscode-widget-border, var(--border)); border-radius: 6px; box-shadow: 0 8px 28px var(--vscode-widget-shadow); }
+.nc-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); } .nc-head .grow { flex: 1; }
+.nc-empty { padding: 14px; color: var(--vscode-descriptionForeground); text-align: center; }
+.nc-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; } .nc-item + .nc-item { border-top: 1px solid var(--border); }
+.nc-item .icon { flex: none; margin-top: 3px; fill: none; stroke: currentColor; } .nc-item.error .icon { color: var(--err); } .nc-item.warning .icon { color: var(--vscode-editorWarning-foreground); }
+.nc-msg { flex: 1; word-break: break-word; } .nc-time { color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
+/* progress */
+#progress { position: absolute; top: 30px; left: 0; right: 0; height: 2px; z-index: 30; overflow: hidden; pointer-events: none; }
+#progress::before { content: ''; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--vscode-focusBorder); animation: progress-slide 1.4s ease-in-out infinite; }
+@keyframes progress-slide { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { #progress::before { animation: none; width: 100%; opacity: .6; } }
+/* search view */
+.sr-form { display: flex; flex-direction: column; gap: 4px; padding: 0 12px 6px; }
+.sr-row { display: flex; gap: 2px; align-items: center; } .sr-row .sr-input { flex: 1; min-width: 0; }
+.sr-input { height: 24px; padding: 2px 6px; border-radius: 2px; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); color: var(--vscode-input-foreground, var(--fg)); width: 100%; box-sizing: border-box; }
+.sr-toggle { flex: none; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; font-size: 11px; font-family: var(--mono); }
+.sr-toggle:hover { background: var(--vscode-list-hoverBackground); } .sr-toggle.on { background: var(--vscode-list-activeSelectionBackground); border-color: var(--vscode-focusBorder); }
+.sr-summary { padding: 2px 14px 4px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.sr-results { overflow: auto; flex: 1; min-height: 0; }
+.sr-file, .sr-match { display: flex; align-items: center; gap: 4px; width: 100%; border: 0; background: transparent; text-align: left; height: 22px; padding: 0 8px; color: inherit; border-radius: 0; }
+.sr-file:hover, .sr-match:hover { background: var(--vscode-list-hoverBackground); } .sr-file:focus-visible, .sr-match:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.sr-file .icon { fill: none; stroke: currentColor; flex: none; } .sr-name { font-weight: 600; white-space: nowrap; } .sr-dir { color: var(--vscode-descriptionForeground); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.sr-count { flex: none; min-width: 16px; padding: 0 5px; border-radius: 8px; font-size: 11px; line-height: 16px; text-align: center; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.sr-match { padding-left: 28px; white-space: pre; overflow: hidden; font-family: var(--mono); font-size: 12px; } .sr-match > * { white-space: pre; }
+.sr-match mark { background: var(--vscode-editor-findMatchHighlightBackground); color: inherit; border-radius: 2px; }
+.sr-empty, .sr-error { padding: 6px 14px; color: var(--vscode-descriptionForeground); } .sr-error { color: var(--err); }
+/* zen mode: only the editor remains */
+#app.zen { grid-template-columns: 0 0 minmax(0, 1fr) 0; grid-template-rows: 0 0 minmax(0, 1fr) 0; }
+#app.zen #topbar, #app.zen #rail, #app.zen #side, #app.zen #chat, #app.zen #bottom, #app.zen #statusbar, #app.zen .sash, #app.zen .tabbar, #app.zen #progress { display: none !important; }
