@@ -78,6 +78,11 @@ def main() -> int:
             target = staging / "monaco" / "vs" / "basic-languages" / f.relative_to(basic)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, target)
+    for lang in ("json", "css", "html", "typescript"):   # language services: they produce the JS/TS/JSON/CSS/HTML problem markers
+        for f in (work / "monaco-editor" / "package" / "min" / "vs" / "language" / lang).glob("*.js"):
+            target = staging / "monaco" / "vs" / "language" / lang / f.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, target)
     total = sum(f.stat().st_size for f in staging.rglob("*") if f.is_file())
     print(f"vendored {total / 1e6:.1f} MB")
     if total > BUDGET:

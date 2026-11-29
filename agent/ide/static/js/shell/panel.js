@@ -10,7 +10,6 @@ export const PANELS = [
   { id: 'factory', label: 'Factory' },
 ];
 const STUBS = {
-  problems: ['No problems have been detected in the workspace.', 'Diagnostics from tests and the debug loop will be listed here.'],
   output: ['No output yet.', 'Agent and factory output channels will appear here.'],
 };
 let onShow = () => {};

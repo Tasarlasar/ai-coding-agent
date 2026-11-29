@@ -25,6 +25,9 @@ const docs = new Map();         // path -> {path, language, readonly, etag, dirt
 const models = new Map();       // path -> monaco model
 const viewStates = new Map();   // `${gid}|${path}` -> saved editor view state
 const views = new Map();        // gid -> {gid, el, tabscroll, actions, crumbs, host, previewBox, editor, path, preview}
+const modelWatchers = new Set();   // callbacks({type: 'open'|'change'|'close', path, language})
+const markerWatchers = new Set();
+const notifyModel = (type, path) => { const d = docs.get(path); modelWatchers.forEach((f) => f({ type, path, language: d ? d.language : '' })); };
 const FONT = 'Menlo, Monaco, "Cascadia Code", "SF Mono", Consolas, "DejaVu Sans Mono", "Courier New", monospace';
 const baseName = (p) => p.split('/').pop();
 function loadMonaco() {
@@ -46,7 +49,19 @@ export const editorApi = {
     theme = themeId;
     defineMonacoThemes(monaco);
     installGlobals();
+    monaco.editor.onDidChangeMarkers(() => markerWatchers.forEach((f) => f()));
     renderAll();
+  },
+  // Problems support: model lifecycle, text access and markers (owner 'ast' is the Python checker).
+  watchModels(fn) { modelWatchers.add(fn); return () => modelWatchers.delete(fn); },
+  watchMarkers(fn) { markerWatchers.add(fn); return () => markerWatchers.delete(fn); },
+  getText(path) { const m = models.get(path); return m ? m.getValue() : null; },
+  setMarkers(path, owner, markers) { const m = models.get(path); if (m && monaco) monaco.editor.setModelMarkers(m, owner, markers); },
+  markers() {
+    if (!monaco) return [];
+    return monaco.editor.getModelMarkers({}).filter((k) => k.resource.scheme === 'file').map((k) => ({
+      path: decodeURIComponent(k.resource.path).replace(/^\//, ''), line: k.startLineNumber, col: k.startColumn, endLine: k.endLineNumber, endCol: k.endColumn,
+      severity: k.severity, message: k.message, source: k.source || k.owner, owner: k.owner }));
   },
   setPersist(p) { persist = p; },
   setTheme(id) { theme = id; if (monaco) monaco.editor.setTheme(themeById(id).monaco); },
@@ -80,7 +95,8 @@ function modelFor(doc) {
     m = monaco.editor.createModel(doc.text, doc.language, monaco.Uri.file(`/${doc.path}`));
     models.set(doc.path, m);
     if (doc.savedVersion !== -1) doc.savedVersion = m.getAlternativeVersionId();
-    m.onDidChangeContent(() => onModelChange(doc.path));
+    m.onDidChangeContent(() => { onModelChange(doc.path); notifyModel('change', doc.path); });
+    notifyModel('open', doc.path);
   }
   return m;
 }
@@ -96,6 +112,7 @@ function onModelChange(path) {
   updateStatus();
 }
 function dropDoc(path) {
+  notifyModel('close', path);
   const m = models.get(path);
   if (m) {
     suppress += 1;

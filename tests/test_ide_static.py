@@ -21,6 +21,10 @@ def test_vendor_files_exist():
                 "monaco/LICENSE", "xterm/LICENSE", "xterm-addon-fit/LICENSE", "VERSIONS.md"]
     for rel in required:
         assert (VENDOR / rel).is_file(), rel
+    for lang, files in {"json": ("jsonMode.js", "jsonWorker.js"), "css": ("cssMode.js", "cssWorker.js"), "html": ("htmlMode.js", "htmlWorker.js"),
+                        "typescript": ("tsMode.js", "tsWorker.js")}.items():
+        for name in files:
+            assert (VENDOR / "monaco/vs/language" / lang / name).is_file(), name
     assert len(list((VENDOR / "monaco/vs/basic-languages").rglob("*.js"))) >= 50
     assert sum(f.stat().st_size for f in VENDOR.rglob("*") if f.is_file()) < 15 * 1024 * 1024
 

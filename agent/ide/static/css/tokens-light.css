@@ -72,6 +72,9 @@ html[data-theme="light"] {
   --vscode-editorWarning-foreground: #bf8803;
   --vscode-testing-iconPassed: #388a34;
   --vscode-gitDecoration-modifiedResourceForeground: #895503;
+  --vscode-gitDecoration-untrackedResourceForeground: #587c0c;
+  --vscode-gitDecoration-deletedResourceForeground: #ad0707;
+  --vscode-gitDecoration-conflictingResourceForeground: #ad0707;
   --vscode-breadcrumb-foreground: #717171;
   --vscode-textLink-foreground: #005fb8;
   --vscode-sash-hoverBorder: #005fb8;

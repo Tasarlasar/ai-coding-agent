@@ -41,7 +41,7 @@ def ensure_playwright() -> str | None:
 
 
 CHILD = r'''
-import json, pathlib, re, sys
+import json, pathlib, re, subprocess, sys
 from playwright.sync_api import sync_playwright
 url, images = sys.argv[1], sys.argv[2]
 results = []
@@ -369,6 +369,50 @@ with sync_playwright() as p:
     for _ in range(6):
         if page.locator(".tab").count() == 0: break
         page.keyboard.press("Control+w"); page.wait_for_timeout(120)
+    # ---- problems and source control ----
+    def open_quick(name):
+        page.keyboard.press("Control+P"); page.wait_for_selector(".qp-input"); page.keyboard.type(name); page.wait_for_timeout(400); page.keyboard.press("Enter")
+        page.wait_for_selector(f".tab:has-text('{name}')", timeout=10000)
+    for name in ("broken.py", "bad.js", "bad.json"): open_quick(name)
+    page.click("[data-item=problems]"); page.wait_for_selector("#panel-problems:not(.hidden)")
+    try: page.wait_for_function("() => document.querySelectorAll('.pb-file').length >= 3", timeout=30000)
+    except Exception: pass
+    pfiles = page.locator(".pb-file .pb-name").all_inner_texts()
+    check("Problems panel lists python, JS and JSON errors", {"broken.py", "bad.js", "bad.json"} <= set(pfiles), pfiles)
+    check("status bar shows the error count", re.match(r"^\s*[1-9]", page.inner_text("[data-item=problems]")) is not None, page.inner_text("[data-item=problems]"))
+    page.screenshot(path=images + "/ide-problems.png")
+    page.click(".pb-row[data-path='src/broken.py']"); page.wait_for_selector(".tab.active:has-text('broken.py')")
+    page.wait_for_function("() => /Ln 1,/.test(document.querySelector('[data-item=pos]').textContent)", timeout=5000)
+    check("clicking a problem opens the file at its line", True)
+    for _ in range(3): page.keyboard.press("Control+w"); page.wait_for_timeout(200)
+    page.click(".ptab:text-is('Terminal')")
+    sh = lambda *a: subprocess.run(["git", *a], cwd=sys.argv[3], capture_output=True, text=True).stdout.strip()
+    check("branch shows in the status bar", "main" in page.inner_text("[data-item=branch]"), page.inner_text("[data-item=branch]"))
+    readme = pathlib.Path(sys.argv[3]) / "README.md"; original = readme.read_text()
+    page.click(".ab-item[data-view=scm]"); page.wait_for_selector(".scm-commitbox")
+    readme.write_text(original + "\nchanged\n")
+    page.wait_for_selector(".scm-row[data-path='README.md'][data-status=M]", timeout=10000)
+    check("modified file listed under Changes", page.locator(".scm-group[data-group=changes]").count() == 1)
+    page.click(".scm-row[data-path='README.md']"); page.wait_for_selector("[data-testid=git-diff] .monaco-diff-editor", timeout=10000)
+    check("diff editor opens against HEAD", "changed" in page.locator("[data-testid=git-diff] .monaco-diff-editor").inner_text())
+    page.screenshot(path=images + "/ide-scm.png")
+    page.hover(".scm-row[data-path='README.md']"); page.click(".scm-row[data-path='README.md'] [title='Discard Changes']")
+    page.wait_for_selector(".dialog >> text=Discard changes in README.md?")
+    page.click(".dialog >> text=Cancel"); page.wait_for_timeout(300)
+    check("cancelling the discard dialog keeps the changes", "changed" in readme.read_text())
+    page.hover(".scm-row[data-path='README.md']"); page.click(".scm-row[data-path='README.md'] [title='Discard Changes']"); page.click(".dialog button:text-is('Discard Changes')")
+    page.wait_for_selector(".scm-row[data-path='README.md']", state="detached", timeout=10000)
+    check("discard restores the file", readme.read_text() == original)
+    readme.write_text(original + "\nagain\n")
+    page.wait_for_selector(".scm-row[data-path='README.md']", timeout=10000)
+    page.hover(".scm-row[data-path='README.md']"); page.click(".scm-row[data-path='README.md'] [title='Stage Changes']"); page.wait_for_selector(".scm-group[data-group=staged]", timeout=10000)
+    check("stage moves the file to Staged Changes", page.locator(".scm-row.staged[data-path='README.md']").count() == 1)
+    check("commit is disabled without a message", page.locator(".scm-commit").is_disabled())
+    page.fill(".scm-msg", "ui check commit $(touch pwned); `x`"); page.focus(".scm-msg"); page.keyboard.press("Control+Enter")
+    page.wait_for_selector(".scm-group[data-group=staged]", state="detached", timeout=10000)
+    check("Ctrl+Enter commits the staged files", sh("log", "-1", "--format=%s") == "ui check commit $(touch pwned); `x`" and not (pathlib.Path(sys.argv[3]) / "pwned").exists(), sh("log", "-1", "--format=%s"))
+    check("the committed file is clean afterwards", sh("status", "--porcelain", "--", "README.md") == "", sh("status", "--porcelain"))
+    page.click(".ab-item[data-view=explorer]")
     # factory
     page.click(".ab-item[data-view=factory]"); page.fill("#idea", "a text statistics tool"); page.click("#factory-start")
     page.wait_for_selector("[data-testid=checkpoint]", timeout=30000)
@@ -419,8 +463,14 @@ def main() -> int:
     (ws / "src").mkdir(parents=True)
     (ws / "src" / "app.py").write_text('def add(a, b):\n    """Add two numbers."""\n    return a + b\n\n\nprint(add(1, 2))\n')
     (ws / "README.md").write_text("# Demo\n\nHello **world**.\n")
+    (ws / "src" / "broken.py").write_text("def broken(:\n    pass\n")
+    (ws / "src" / "bad.js").write_text("const = ;\n")
+    (ws / "src" / "bad.json").write_text('{"a": }\n')
     env = {k: v for k, v in os.environ.items() if "KEY" not in k and "TOKEN" not in k}
-    env.update({"AGENT_CONFIG_DIR": str(tmp / "cfg"), "SHELL": "/bin/sh", "PYTHONUNBUFFERED": "1"})
+    env.update({"AGENT_CONFIG_DIR": str(tmp / "cfg"), "SHELL": "/bin/sh", "PYTHONUNBUFFERED": "1",
+                "GIT_AUTHOR_NAME": "UI Check", "GIT_AUTHOR_EMAIL": "ui@example.com", "GIT_COMMITTER_NAME": "UI Check", "GIT_COMMITTER_EMAIL": "ui@example.com"})
+    for cmd in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "initial"]):
+        subprocess.run(["git", *cmd], cwd=ws, env=env, check=True, capture_output=True)
     server = subprocess.Popen([sys.executable, "-m", "agent", "ide", "--stub", "--no-browser", "--port", "0",
                                "--workspace", str(ws)], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
     try:

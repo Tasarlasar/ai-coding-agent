@@ -58,4 +58,11 @@ export const api = {
   listFiles: () => request('GET', '/api/files/list'),
   search: (params, signal) => request('GET', '/api/search' + q(params), undefined, signal),
   usage: () => request('GET', '/api/usage'),
+  gitStatus: () => request('GET', '/api/git/status'),
+  gitDiff: (path, staged) => request('GET', '/api/git/diff' + q({ path, staged: staged ? '1' : '0' })),
+  gitStage: (paths) => request('POST', '/api/git/stage', { paths }),
+  gitUnstage: (paths) => request('POST', '/api/git/unstage', { paths }),
+  gitCommit: (message) => request('POST', '/api/git/commit', { message }),
+  gitDiscard: (paths) => request('POST', '/api/git/discard', { paths, confirm: true }),
+  checkPython: (text) => request('POST', '/api/check/python', { text }),
 };

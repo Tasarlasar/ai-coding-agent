@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from aiohttp import web
 
 from agent.ide import activity, runs, search as searching
+from agent.ide.git import GitService, check_python
 from agent.ide.changes import ChangeStore
 from agent.ide.chat import ChatSession, PermissionBroker
 from agent.ide.factory_bridge import FactoryService
@@ -244,7 +245,45 @@ def register(app: web.Application, server: "IdeServer") -> None:
     async def files_list(request: web.Request) -> web.Response:
         limit = _int(request.query.get("limit"), searching.MAX_LIST, 1, searching.MAX_LIST)
         return web.json_response(await asyncio.get_running_loop().run_in_executor(None, searching.list_files, ws, limit))
+    git = GitService(ws)
+    async def blocking(fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+    @_guard
+    async def git_status(request: web.Request) -> web.Response:
+        return web.json_response(await blocking(git.status))
+    @_guard
+    async def git_branch(request: web.Request) -> web.Response:
+        return web.json_response(await blocking(git.branch))
+    @_guard
+    async def git_diff(request: web.Request) -> web.Response:
+        return web.json_response(await blocking(git.diff, request.query.get("path"), request.query.get("staged") in ("1", "true")))
+    @_guard
+    async def git_stage(request: web.Request) -> web.Response:
+        return web.json_response(await blocking(git.stage, (await read_json(request)).get("paths")))
+    @_guard
+    async def git_unstage(request: web.Request) -> web.Response:
+        return web.json_response(await blocking(git.unstage, (await read_json(request)).get("paths")))
+    @_guard
+    async def git_commit(request: web.Request) -> web.Response:
+        return web.json_response(await blocking(git.commit, (await read_json(request)).get("message")))
+    @_guard
+    async def git_discard(request: web.Request) -> web.Response:
+        body = await read_json(request)
+        res = await blocking(git.discard, body.get("paths"), body.get("confirm"))
+        svc.hub.publish_ide("fs_changed", paths=[p for p in body["paths"] if isinstance(p, str)])
+        return web.json_response(res)
+    @_guard
+    async def check_py(request: web.Request) -> web.Response:
+        return web.json_response(await blocking(check_python, (await read_json(request, 1_100_000)).get("text")))
     app.router.add_get("/", index)
+    app.router.add_get("/api/git/status", git_status)
+    app.router.add_get("/api/git/branch", git_branch)
+    app.router.add_get("/api/git/diff", git_diff)
+    app.router.add_post("/api/git/stage", git_stage)
+    app.router.add_post("/api/git/unstage", git_unstage)
+    app.router.add_post("/api/git/commit", git_commit)
+    app.router.add_post("/api/git/discard", git_discard)
+    app.router.add_post("/api/check/python", check_py)
     app.router.add_get("/api/search", search_get)
     app.router.add_get("/api/files/list", files_list)
     app.router.add_get("/ws", svc.hub.handler)

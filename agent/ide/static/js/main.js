@@ -7,6 +7,10 @@ import { $, clear, h, toast } from './dom.js';
 import { activate, activeTab, closeActiveTab, cycleTab, editorApi, findInEditor, focusGroupNumber, gotoLine, onFsChanged, openFile, openPaths, renderTabs, restoreTabs, saveActive, splitEditor, statusActions } from './editor.js';
 import { explorerApi } from './explorer.js';
 import { applySnapshot, mountFactorySide, onFactoryEvent, renderFactoryView, unmountFactorySide } from './factory.js';
+import { disposeGitDiff, focusCommitBox, mountScm, unmountScm, commit as scmCommit, stageAll, unstageAll } from './views/scm.js';
+import { mountProblems } from './panels/problems.js';
+import { initProblems } from './services/problems.js';
+import * as git from './services/git.js';
 import { focusSearch, mountSearch, unmountSearch } from './search.js';
 import { pendingTotal, recordedToast, waitingToast } from './review.js';
 import { onPermissionRequest, onPermissionResolved, restorePermissions } from './permissions.js';
@@ -49,7 +53,7 @@ let chatRunning = false;
 function setChatRunning(on) { chatRunning = on; progress.set('chat', on); }
 function onIdeEvent(ev) {
   const d = ev.data || {};
-  if (ev.type === 'fs_changed') { invalidateFiles(); explorerApi.refresh(); onFsChanged(d.paths || []); }
+  if (ev.type === 'fs_changed') { invalidateFiles(); git.refresh(); explorerApi.refresh(); onFsChanged(d.paths || []); }
   else if (ev.type === 'change_recorded') { refreshChanges(); const t = recordedToast(d); if (t) toast(t, 'info', 4000); }
   else if (ev.type === 'permission_request') { onPermissionRequest(d); store.set({ agent: 'waiting' }); }
   else if (ev.type === 'permission_resolved') { onPermissionResolved(d); store.set({ agent: chatRunning ? 'thinking' : 'idle' }); }
@@ -83,7 +87,7 @@ function onSnapshot(snap) {
 
 // ---- views ----
 const EDITOR_VIEWS = new Set(['explorer', 'search', 'scm']);
-const RAIL_OF = { diff: 'explorer', activity: 'scm' };
+const RAIL_OF = { diff: 'explorer', activity: 'scm', gitdiff: 'scm' };
 function stubView(side, title, ...body) {
   side.append(h('div', { class: 'view-title', text: title }), h('div', { class: 'muted', style: 'padding:6px 20px;display:flex;flex-direction:column;gap:8px;align-items:flex-start' }, ...body));
 }
@@ -91,19 +95,19 @@ function setView(name) {
   store.set({ view: name });
   refreshModel();
   setActive(RAIL_OF[name] || name);
-  updateLayout({ view: name === 'diff' ? 'explorer' : name });
+  updateLayout({ view: name === 'diff' ? 'explorer' : name === 'gitdiff' ? 'scm' : name });
   const side = clear($('#side'));
   const center = $('#view');
   unmountFactorySide();
   unmountSearch();
+  unmountScm();
   if (name !== 'diff') disposeDiffView();
-  if (EDITOR_VIEWS.has(name) || name === 'diff') {
+  if (name !== 'gitdiff') disposeGitDiff();
+  if (EDITOR_VIEWS.has(name) || name === 'diff' || name === 'gitdiff') {
     if (name === 'explorer' || name === 'diff') explorerApi.mount(side);
     else if (name === 'search') mountSearch(side);
-    else stubView(side, 'Source Control', `${store.get().changes.length} file(s) changed by agents.`,
-      h('button', { class: 'small', text: 'Open Changes panel', onclick: () => showPanel('changes') }),
-      h('button', { class: 'small', text: 'Show agent activity', onclick: () => setView('activity') }));
-    if (name !== 'diff') { center.classList.add('hidden'); const t = activeTab(); if (t) activate(t.path); }
+    else mountScm(side);
+    if (name !== 'diff' && name !== 'gitdiff') { center.classList.add('hidden'); const t = activeTab(); if (t) activate(t.path); }
     else center.classList.remove('hidden');
   } else {
     center.classList.remove('hidden');
@@ -193,6 +197,12 @@ function registerCommands() {
   reg('View: Show Search', () => { selectView('search'); focusSearch(); }, 'mod+shift+f');
   reg('Search: Find in Files', () => { selectView('search'); focusSearch(); });
   reg('View: Show Source Control', () => selectView('scm'), 'mod+shift+g');
+  reg('View: Show Problems', () => showPanel('problems'), 'mod+shift+m');
+  reg('Git: Commit', () => { selectView('scm'); focusCommitBox(); scmCommit(); });
+  reg('Git: Focus Commit Message', () => { selectView('scm'); setTimeout(focusCommitBox, 50); });
+  reg('Git: Stage All Changes', stageAll);
+  reg('Git: Unstage All Changes', unstageAll);
+  reg('Git: Refresh', () => git.refresh());
   reg('View: Show Run and Factory', () => selectView('factory'));
   reg('View: Show Settings', () => selectView('settings'));
   reg('View: Show Activity', () => selectView('activity'));
@@ -232,7 +242,16 @@ function syncStatus() {
   progress.set('factory', Boolean(s.factory && s.factory.live));
   const agent = s.agent !== 'idle' ? s.agent : (s.factory && s.factory.live ? 'thinking' : 'idle');
   setStatus('agent', { icon: 'pulse', text: agentLabel(agent), title: 'Agent state (click to focus chat)' });
-  setBadge('scm', pendingTotal(s.changes));
+  updateScmBadge();
+}
+function updateScmBadge() {
+  const g = git.getStatus();
+  setBadge('scm', g.repo ? g.files.length : pendingTotal(store.get().changes));
+}
+function onGitStatus(g) {
+  setStatus('branch', g.repo ? { icon: 'source-control', text: g.branch || '', title: `Branch: ${g.branch}${g.detached ? ' (detached HEAD)' : ''}. Click to open Source Control` }
+    : { icon: 'source-control', text: 'no repository', title: 'The folder is not a git repository' });
+  updateScmBadge();
 }
 function onTheme(theme) {
   editorApi.setTheme(theme.id);
@@ -243,7 +262,7 @@ async function boot() {
   applyTheme(currentTheme());
   mountActivityBar($('#rail'), selectActivity);
   mountStatusBar($('#statusbar'), { theme: toggleTheme, problems: () => showPanel('problems'), conn: null, ws: () => selectView('explorer'),
-    branch: () => toast('Source control integration is not available yet.', 'info', 3000), pos: statusActions.gotoLine, spaces: statusActions.pickSpaces, eol: statusActions.toggleEol,
+    branch: () => selectView('scm'), pos: statusActions.gotoLine, spaces: statusActions.pickSpaces, eol: statusActions.toggleEol,
     lang: statusActions.pickLanguage, model: () => selectView('settings'), agent: focusChat, bell: toggleCenter });
   mountToasts((unread, total) => setStatus('bell', { icon: 'bell', text: unread ? String(unread) : '', title: total ? `Notifications (${unread} new)` : 'No notifications' }));
   $('#btn-theme').addEventListener('click', toggleTheme);
@@ -276,6 +295,9 @@ async function boot() {
   setPressed('chat', getLayout().chatVisible);
   mountChat($('#chat'));
   terminalPlaceholder();
+  mountProblems($('#panel-problems'));
+  git.onStatus(onGitStatus);
+  git.startPolling();
   renderTabs();
   renderChanges();
   store.subscribe(renderUsage);
@@ -286,7 +308,7 @@ async function boot() {
   setView(first);
   if (!getLayout().sideVisible) setActive(null);
   app.ws = createSocket({ onEvent, onSnapshot, onStatus: setConn });
-  try { await editorApi.init(currentTheme()); await restoreTabs().catch(() => {}); document.body.dataset.editor = 'ready'; }
+  try { await editorApi.init(currentTheme()); initProblems(editorApi); await restoreTabs().catch(() => {}); document.body.dataset.editor = 'ready'; }
   catch (e) { toast(`The code editor failed to load: ${e.message}`, 'error', 10000); document.body.dataset.editor = 'failed'; }
 }
 boot();
