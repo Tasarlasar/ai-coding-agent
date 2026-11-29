@@ -243,12 +243,12 @@ function nodeRow(entry, dir, depth) {
   const row = h('div', { class: `node${selected === path ? ' selected' : ''}${entry.readonly ? ' readonly' : ''}`, style: `padding-left:${8 + depth * 14}px`, title: path,
     role: 'treeitem', 'aria-selected': selected === path ? 'true' : 'false', 'aria-expanded': isDir ? String(open) : null, dataset: { path, type: entry.type },
     draggable: !entry.readonly,
-    onclick: async () => {
+    onclick: async (e) => {
       select(path, entry.type);
       if (isDir) {
         if (expanded.has(path)) expanded.delete(path); else { expanded.add(path); save(); await load(path); }
         save(); syncWatch();
-      } else if (entry.type === 'file') openFile(path);
+      } else if (entry.type === 'file') openFile(path, undefined, { preview: e.detail < 2, focus: e.detail >= 2 });
       render();
     },
     oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); menuFor(path, isDir ? 'dir' : 'file', e.clientX, e.clientY); } },

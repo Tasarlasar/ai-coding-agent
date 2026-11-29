@@ -4,7 +4,7 @@ import { api } from './api.js';
 import { focusChat, mountChat, onChatEvent, restoreChat, stopChat } from './chat.js';
 import { disposeDiffView, refreshChanges, renderChanges } from './diff.js';
 import { $, clear, h, toast } from './dom.js';
-import { activate, activeTab, editorApi, onFsChanged, renderTabs, saveActive } from './editor.js';
+import { activate, activeTab, closeActiveTab, cycleTab, editorApi, findInEditor, focusGroupNumber, gotoLine, onFsChanged, renderTabs, restoreTabs, saveActive, splitEditor, statusActions } from './editor.js';
 import { explorerApi } from './explorer.js';
 import { applySnapshot, mountFactorySide, onFactoryEvent, renderFactoryView, unmountFactorySide } from './factory.js';
 import { openPalette } from './palette.js';
@@ -21,6 +21,7 @@ import { DEFAULTS } from './lib/layout-math.js';
 import { getLayout, mountLayout, updateLayout } from './shell/layout.js';
 import { mountPanelTabs, showPanel } from './shell/panel.js';
 import { mountStatusBar, setStatus } from './shell/statusbar.js';
+import { agentLabel } from './lib/editor-logic.js';
 import { renderUsage } from './usage.js';
 import { createSocket } from './ws.js';
 
@@ -39,16 +40,21 @@ function setConn(status) {
   else banner.className = 'banner hidden';
 }
 
+let chatRunning = false;
 function onIdeEvent(ev) {
   const d = ev.data || {};
   if (ev.type === 'fs_changed') { explorerApi.refresh(); onFsChanged(d.paths || []); }
   else if (ev.type === 'change_recorded') { refreshChanges(); const t = recordedToast(d); if (t) toast(t, 'info', 4000); }
-  else if (ev.type === 'permission_request') onPermissionRequest(d);
-  else if (ev.type === 'permission_resolved') onPermissionResolved(d);
+  else if (ev.type === 'permission_request') { onPermissionRequest(d); store.set({ agent: 'waiting' }); }
+  else if (ev.type === 'permission_resolved') { onPermissionResolved(d); store.set({ agent: chatRunning ? 'thinking' : 'idle' }); }
 }
 
 function onEvent(ev) {
-  if (ev.run_id.startsWith('chat-')) onChatEvent(ev);
+  if (ev.run_id.startsWith('chat-')) {
+    onChatEvent(ev);
+    if (ev.type === 'chat_started') { chatRunning = true; store.set({ agent: 'thinking' }); }
+    else if (ev.type === 'done') { chatRunning = false; store.set({ agent: 'idle' }); }
+  }
   else if (ev.run_id === 'ide') onIdeEvent(ev);
   else onFactoryEvent(ev);
   if (ev.type === 'run_finished' || ev.type === 'done') {
@@ -59,6 +65,8 @@ function onEvent(ev) {
 
 function onSnapshot(snap) {
   restoreChat(snap.chat);
+  chatRunning = Boolean(snap.chat && snap.chat.running);
+  store.set({ agent: chatRunning ? 'thinking' : 'idle' });
   applySnapshot(snap.factory);
   restorePermissions(snap.permissions);
   store.set({ usage: { ...store.get().usage, ...snap.usage } });
@@ -75,6 +83,7 @@ function stubView(side, title, ...body) {
 }
 function setView(name) {
   store.set({ view: name });
+  refreshModel();
   setActive(RAIL_OF[name] || name);
   updateLayout({ view: name === 'diff' ? 'explorer' : name });
   const side = clear($('#side'));
@@ -145,7 +154,11 @@ async function quickOpen() {
 
 function commands() {
   const items = [
-    ['Save file', () => saveActive()], ['Go to file...', quickOpen], ['View: Toggle Terminal', toggleTerminal],
+    ['Save file', () => saveActive()], ['View: Split Editor Right', () => splitEditor('right')], ['View: Split Editor Down', () => splitEditor('down')],
+    ['View: Close Editor', closeActiveTab], ['View: Open Next Editor', () => cycleTab(1)], ['View: Open Previous Editor', () => cycleTab(-1)],
+    ['View: Focus First Editor Group', () => focusGroupNumber(1)], ['View: Focus Second Editor Group', () => focusGroupNumber(2)], ['View: Focus Third Editor Group', () => focusGroupNumber(3)],
+    ['Go to Line/Column...', gotoLine], ['Find in File', () => findInEditor(false)], ['Replace in File', () => findInEditor(true)],
+    ['Change Language Mode', statusActions.pickLanguage], ['Change End of Line Sequence', statusActions.toggleEol], ['Change Indentation', statusActions.pickSpaces], ['Go to file...', quickOpen], ['View: Toggle Terminal', toggleTerminal],
     ['View: Toggle Side Bar', toggleSide], ['View: Toggle Panel', togglePanel], ['View: Toggle Agent Chat', toggleChat],
     ['View: Reset Layout', () => { updateLayout({ ...DEFAULTS, view: store.get().view }); setActive(RAIL_OF[store.get().view] || store.get().view); setPressed('chat', true); }],
     ...THEMES.map((t) => [`Preferences: Color Theme: ${t.label}`, () => applyTheme(t.id)]),
@@ -158,10 +171,13 @@ function commands() {
   openPalette('Type a command...', items.map(([label, fn]) => ({ label, value: fn })), (fn) => fn());
 }
 function selectView(name) { updateLayout({ sideVisible: true }); setView(name); }
+function refreshModel() {
+  api.settings().then((d) => setStatus('model', { text: `model: ${(d.settings && d.settings.model) || 'default'}`, title: 'Model (click to open settings)' })).catch(() => {});
+}
 function syncStatus() {
   const s = store.get();
-  const tab = s.tabs.find((t) => t.path === s.active);
-  setStatus('lang', { text: tab ? tab.language || 'plaintext' : 'Plain Text', title: 'Language mode' });
+  const agent = s.agent !== 'idle' ? s.agent : (s.factory && s.factory.live ? 'thinking' : 'idle');
+  setStatus('agent', { icon: 'pulse', text: agentLabel(agent), title: 'Agent state (click to focus chat)' });
   setBadge('scm', pendingTotal(s.changes));
 }
 function onTheme(theme) {
@@ -172,7 +188,9 @@ function onTheme(theme) {
 async function boot() {
   applyTheme(currentTheme());
   mountActivityBar($('#rail'), selectActivity);
-  mountStatusBar($('#statusbar'), { theme: toggleTheme, problems: () => showPanel('problems'), conn: null, pos: null, ws: () => selectView('explorer') });
+  mountStatusBar($('#statusbar'), { theme: toggleTheme, problems: () => showPanel('problems'), conn: null, ws: () => selectView('explorer'),
+    branch: () => toast('Source control integration is not available yet.', 'info', 3000), pos: statusActions.gotoLine, spaces: statusActions.pickSpaces, eol: statusActions.toggleEol,
+    lang: statusActions.pickLanguage, model: () => selectView('settings'), agent: focusChat });
   $('#btn-theme').addEventListener('click', toggleTheme);
   $('#btn-palette').addEventListener('click', commands);
   $('#empty-new').addEventListener('click', () => explorerApi.createNode('file'));
@@ -186,6 +204,9 @@ async function boot() {
   setStatus('ws', { icon: 'remote', text: wsName, title: 'Workspace' });
   persist = createPersist(localStorage, wsName);
   explorerApi.setPersist(persist);
+  editorApi.setPersist(persist);
+  app.reveal = (path) => { selectView('explorer'); explorerApi.reveal(path); };
+  refreshModel();
   bindWorkspace(wsName);
   onThemeChange(onTheme);
   applyTheme(currentTheme());
@@ -207,8 +228,7 @@ async function boot() {
   setView(first);
   if (!getLayout().sideVisible) setActive(null);
   app.ws = createSocket({ onEvent, onSnapshot, onStatus: setConn });
-  editorApi.onCursor((p) => setStatus('pos', { text: `Ln ${p.lineNumber}, Col ${p.column}`, title: 'Cursor position' }));
-  try { await editorApi.init(currentTheme()); document.body.dataset.editor = 'ready'; }
+  try { await editorApi.init(currentTheme()); await restoreTabs().catch(() => {}); document.body.dataset.editor = 'ready'; }
   catch (e) { toast(`The code editor failed to load: ${e.message}`, 'error', 10000); document.body.dataset.editor = 'failed'; }
 }
 boot();

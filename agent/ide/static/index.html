@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/css/shell.css">
 <link rel="stylesheet" href="/static/css/app.css">
 <link rel="stylesheet" href="/static/css/explorer.css">
+<link rel="stylesheet" href="/static/css/editor.css">
 <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
 <link rel="stylesheet" data-name="vs/editor/editor.main" href="/static/vendor/monaco/vs/editor/editor.main.css">
 <script src="/static/vendor/xterm/xterm.js"></script>
@@ -31,11 +32,9 @@
   <nav id="rail" aria-label="Activity bar"></nav>
   <aside id="side" aria-label="Side bar"></aside>
   <main id="center">
-    <div id="tabs" role="tablist" aria-label="Open editors"></div>
     <div id="conflict" class="banner hidden"></div>
     <div id="stage">
-      <div id="editor-host" class="hidden"></div>
-      <div id="md-preview" class="hidden"></div>
+      <div id="editor-host" class="egroups hidden" aria-label="Editor groups"></div>
       <div id="empty-editor" class="empty">
         <h2>No file open</h2>
         <p>Pick a file in the explorer, press <kbd>Ctrl/Cmd+P</kbd> to search by name, or ask the agent on the right.</p>

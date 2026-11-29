@@ -26,6 +26,9 @@ export const ICONS = {
   refresh: ['M13 8a5 5 0 1 1-1.6-3.7', 'M13 2.5v3h-3'],
   collapse: ['M2 2.5h12v11H2z', 'M5 8h6'],
   lock: ['M4.5 7.5h7v6h-7z', 'M6 7.5v-2a2 2 0 0 1 4 0v2'],
+  'split-right': ['M2 2.5h12v11H2z', 'M8 2.5v11'],
+  'split-down': ['M2 2.5h12v11H2z', 'M2 8h12'],
+  preview: ['M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z', 'M8 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 0 1 0-3z'],
   remote: ['M2 8h12', 'M2 8l3-3', 'M2 8l3 3', 'M14 8l-3-3', 'M14 8l-3 3'],
 };
 export function icon(name, size = 16) {

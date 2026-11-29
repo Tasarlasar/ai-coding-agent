@@ -7,10 +7,6 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--bg3); border:
 .spacer { flex: 1; }
 .banner { padding: 6px 12px; background: var(--warn); color: var(--vscode-banner-foreground); display: flex; gap: 10px; align-items: center; }
 .banner.error { background: var(--err); color: var(--vscode-button-foreground); }
-#tabs { display: flex; background: var(--bg2); border-bottom: 1px solid var(--border); overflow-x: auto; min-height: 34px; align-items: stretch; }
-.tab { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-right: 1px solid var(--border); cursor: pointer; white-space: nowrap; color: var(--muted); }
-.tab.active { background: var(--bg); color: var(--fg); box-shadow: inset 0 2px 0 var(--accent); }
-.tab .dirty { color: var(--warn); } .tab .x { background: none; border: 0; color: var(--muted); padding: 0 2px; } .tab .x:hover { color: var(--err); }
 #stage { position: relative; flex: 1; min-height: 0; }
 #editor-host, #view, #md-preview, #empty-editor { position: absolute; inset: 0; }
 #view, #md-preview { overflow: auto; background: var(--bg); padding: 16px 20px; }

@@ -45,6 +45,10 @@ html[data-theme="light"] {
   --vscode-tab-inactiveForeground: #868686;
   --vscode-tab-border: #e5e5e5;
   --vscode-tab-activeBorderTop: #005fb8;
+  --vscode-editorGroup-border: #e5e5e5;
+  --vscode-tab-hoverBackground: #ffffff;
+  --vscode-breadcrumb-focusForeground: #4e4e4e;
+  --vscode-editorGroup-dropBackground: #2677cb2e;
   --vscode-panel-background: #f8f8f8;
   --vscode-panel-border: #e5e5e5;
   --vscode-panelTitle-activeForeground: #3b3b3b;

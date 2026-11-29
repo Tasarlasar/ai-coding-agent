@@ -18,6 +18,7 @@ export const store = createStore({
   view: 'explorer',
   tabs: [],          // {path, language, readonly, etag, dirty, text}
   active: null,
+  agent: 'idle',     // idle | thinking | waiting (status bar)
   usage: { context_tokens: null, context_budget: null, run_tokens: null },
   changes: [],
   reviewMode: 'supervised', // shared by the chat selector and the factory start form
