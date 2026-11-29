@@ -21,6 +21,11 @@ export const ICONS = {
   'chevron-down': ['M3 6l5 5 5-5'],
   'layout-panel': ['M2 2.5h12v11H2z', 'M2 9.5h12'],
   'color-mode': ['M8 1.5a6.5 6.5 0 1 0 0 13z'],
+  'new-file': ['M4 1.5h5l3.5 3.5v9.5h-8.5z', 'M9 1.5v3.5h3.5', 'M8 8v4', 'M6 10h4'],
+  'new-folder': ['M1.5 3.5h4l1.5 1.5h7.5v8.5h-13z', 'M8 7.5v4', 'M6 9.5h4'],
+  refresh: ['M13 8a5 5 0 1 1-1.6-3.7', 'M13 2.5v3h-3'],
+  collapse: ['M2 2.5h12v11H2z', 'M5 8h6'],
+  lock: ['M4.5 7.5h7v6h-7z', 'M6 7.5v-2a2 2 0 0 1 4 0v2'],
   remote: ['M2 8h12', 'M2 8l3-3', 'M2 8l3 3', 'M14 8l-3-3', 'M14 8l-3 3'],
 };
 export function icon(name, size = 16) {
@@ -28,4 +33,57 @@ export function icon(name, size = 16) {
   const el = svg('svg', { class: 'icon', viewBox: '0 0 16 16', width: size, height: size, 'aria-hidden': 'true', focusable: 'false' },
     paths.map((d) => svg('path', { d })));
   return el;
+}
+
+// ---- explorer file and folder icons (outline glyphs, colored by CSS class fi-<kind>) ----
+const FILE = ['M4 1.5h5l3.5 3.5v9.5h-8.5z', 'M9 1.5v3.5h3.5'];
+const GLYPHS = {
+  file: [],
+  code: ['M6.5 8.5l-1.5 1.5 1.5 1.5', 'M9.5 8.5l1.5 1.5-1.5 1.5'],
+  json: ['M6.8 8.2q-1 0-1 1v.6q0 .6-.6.6q.6 0 .6.6v.6q0 1 1 1', 'M9.2 8.2q1 0 1 1v.6q0 .6.6.6q-.6 0-.6.6v.6q0 1-1 1'],
+  markdown: ['M5 12v-3.5l1.5 2 1.5-2V12', 'M10.5 8.5v3 M9.5 10.5l1 1 1-1'],
+  text: ['M5.5 8h5', 'M5.5 10h5', 'M5.5 12h3'],
+  image: ['M5.5 12l2-2.5 1.5 1.5 1.5-2 1 3z'],
+  config: ['M8 9a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 0 1 0-2.6z'],
+  shell: ['M5.5 8.5l1.8 1.5-1.8 1.5', 'M8.5 12h2'],
+  package: ['M5.5 8.5h5v3.5h-5z', 'M5.5 10h5'],
+  git: ['M8 8l2 2-2 2-2-2z'],
+  lock: ['M5.5 10h5v2.5h-5z', 'M6.5 10V9a1.5 1.5 0 0 1 3 0v1'],
+};
+const EXT_KIND = {
+  py: ['code', 'py'], js: ['code', 'js'], mjs: ['code', 'js'], cjs: ['code', 'js'], jsx: ['code', 'js'], ts: ['code', 'ts'], tsx: ['code', 'ts'],
+  html: ['code', 'html'], htm: ['code', 'html'], css: ['code', 'css'], scss: ['code', 'css'], go: ['code', 'go'], rs: ['code', 'rs'],
+  java: ['code', 'java'], c: ['code', 'c'], h: ['code', 'c'], cpp: ['code', 'c'], rb: ['code', 'rb'], sql: ['code', 'data'],
+  json: ['json', 'json'], md: ['markdown', 'md'], txt: ['text', 'text'], log: ['text', 'text'], csv: ['text', 'data'],
+  png: ['image', 'img'], jpg: ['image', 'img'], jpeg: ['image', 'img'], gif: ['image', 'img'], svg: ['image', 'img'], ico: ['image', 'img'], webp: ['image', 'img'],
+  yml: ['config', 'cfg'], yaml: ['config', 'cfg'], toml: ['config', 'cfg'], ini: ['config', 'cfg'], cfg: ['config', 'cfg'], env: ['config', 'cfg'],
+  sh: ['shell', 'sh'], bash: ['shell', 'sh'], zsh: ['shell', 'sh'], lock: ['lock', 'text'],
+};
+const NAME_KIND = {
+  'package.json': ['package', 'js'], 'package-lock.json': ['lock', 'text'], 'pyproject.toml': ['package', 'py'], 'requirements.txt': ['package', 'py'],
+  'readme.md': ['markdown', 'readme'], '.gitignore': ['git', 'git'], '.gitattributes': ['git', 'git'], dockerfile: ['config', 'docker'],
+  license: ['text', 'readme'], makefile: ['shell', 'sh'],
+};
+// Pure: which glyph and color class a file name gets.
+export function fileIconSpec(name) {
+  const lower = String(name).toLowerCase();
+  const byName = NAME_KIND[lower];
+  if (byName) return { glyph: byName[0], color: byName[1] };
+  const dot = lower.lastIndexOf('.');
+  const byExt = dot >= 0 ? EXT_KIND[lower.slice(dot + 1)] : null;
+  return byExt ? { glyph: byExt[0], color: byExt[1] } : { glyph: 'file', color: 'text' };
+}
+const SPECIAL_FOLDERS = { tests: 'tests', test: 'tests', '.github': 'git', '.git': 'git', src: 'src', '.factory': 'cfg', '.agent': 'cfg', docs: 'md' };
+export function folderIconSpec(name, open) { return { glyph: open ? 'folder-open' : 'folder', color: SPECIAL_FOLDERS[String(name).toLowerCase()] || 'folder' }; }
+const FOLDER = ['M1.5 3.5h4l1.5 1.5h7.5v8.5h-13z'];
+const FOLDER_OPEN = ['M1.5 13.5v-10h4l1.5 1.5h6v2', 'M1.5 13.5l2-6h12l-2 6z'];
+export function fileIcon(name, size = 16) {
+  const { glyph, color } = fileIconSpec(name);
+  return svg('svg', { class: `icon fi fi-${color}`, viewBox: '0 0 16 16', width: size, height: size, 'aria-hidden': 'true', focusable: 'false' },
+    [...FILE, ...(GLYPHS[glyph] || [])].map((d) => svg('path', { d })));
+}
+export function folderIcon(name, open, size = 16) {
+  const { glyph, color } = folderIconSpec(name, open);
+  return svg('svg', { class: `icon fi fi-${color}`, viewBox: '0 0 16 16', width: size, height: size, 'aria-hidden': 'true', focusable: 'false' },
+    (glyph === 'folder-open' ? FOLDER_OPEN : FOLDER).map((d) => svg('path', { d })));
 }

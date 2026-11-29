@@ -41,7 +41,7 @@ def ensure_playwright() -> str | None:
 
 
 CHILD = r'''
-import json, re, sys
+import json, pathlib, re, sys
 from playwright.sync_api import sync_playwright
 url, images = sys.argv[1], sys.argv[2]
 results = []
@@ -139,6 +139,54 @@ with sync_playwright() as p:
     check("diff view lists hunks with accept/reject", page.locator(".hunk button:has-text('Reject')").count() >= 1)
     page.click(".hunk button:has-text('Reject') >> nth=0"); page.wait_for_timeout(1200)
     check("hunk reject updates the state", page.locator(".hunk .pill:has-text('rejected')").count() == 1)
+    # ---- explorer: icons, context menu, inline create, F2 rename, drag and drop, delete, persistence, polling ----
+    if page.locator("#side .tree").count() == 0:
+        page.click(".ab-item[data-view=explorer]")
+    node = lambda p_: f".node[data-path='{p_}']"
+    page.wait_for_selector(node("src"))
+    if page.locator(node("src/app.py")).count() == 0:
+        page.click(node("src")); page.wait_for_selector(node("src/app.py"))
+    check("explorer shows file-type icons", page.locator(node("src/app.py") + " svg.fi-py").count() == 1 and page.locator(node("README.md") + " svg.fi-readme").count() == 1 and page.locator(node("src") + " svg.fi-src").count() == 1)
+    page.click(node("src"), button="right"); page.wait_for_selector(".ctx-menu")
+    labels = page.locator(".ctx-item").all_inner_texts()
+    check("right click opens a context menu with file operations", all(any(w in l for l in labels) for w in ("New File", "New Folder", "Rename", "Delete", "Copy Path", "Copy Relative Path")), labels)
+    page.keyboard.press("Escape"); check("Esc closes the context menu", page.locator(".ctx-menu").count() == 0)
+    page.click(node("src"), button="right"); page.click(".ctx-item:has-text('New File')")
+    page.wait_for_selector(".inline-input:focus"); page.keyboard.type("bad/name"); page.wait_for_selector(".inline-error:not(.hidden)")
+    check("inline input rejects slashes", "slash" in page.locator(".inline-error").inner_text())
+    page.fill(".inline-input", "util.py"); page.keyboard.press("Enter")
+    page.wait_for_selector(node("src/util.py"))
+    check("inline new file is created and shown", page.locator("#side " + node("src/util.py")).count() == 1)
+    page.click(node("src"), button="right"); page.click(".ctx-item:has-text('New Folder')")
+    page.wait_for_selector(".inline-input:focus"); page.keyboard.type("pkg"); page.keyboard.press("Enter")
+    page.wait_for_selector(node("src/pkg"))
+    check("inline new folder is created", True)
+    page.click(node("src/util.py")); page.wait_for_selector(".tab.active:has-text('util.py')")
+    page.keyboard.press("F2"); page.wait_for_selector(".inline-input:focus")
+    sel = page.evaluate("() => { const i = document.querySelector('.inline-input'); return [i.selectionStart, i.selectionEnd, i.value]; }")
+    check("F2 rename preselects the name without extension", sel == [0, 4, "util.py"], sel)
+    page.fill(".inline-input", "helpers.py"); page.keyboard.press("Enter")
+    page.wait_for_selector(node("src/helpers.py"))
+    check("rename updates the tree and retargets the open tab", page.locator(node("src/util.py")).count() == 0 and page.locator(".tab:has-text('helpers.py')").count() == 1 and page.locator(".tab:has-text('util.py')").count() == 0)
+    page.drag_and_drop(node("src/helpers.py"), node("src/pkg"))
+    page.wait_for_selector(node("src/pkg/helpers.py"), timeout=5000)
+    check("drag and drop moves a file into a folder", page.locator(node("src/helpers.py")).count() == 0 and page.locator(".tab:has-text('helpers.py')").count() == 1)
+    page.drag_and_drop(node("src/pkg"), node("src/pkg"))
+    check("a folder cannot be dropped on itself", page.locator(node("src/pkg")).count() == 1 and not page.locator(".toast.error").count())
+    if page.get_attribute(node("src/pkg"), "aria-expanded") != "true":
+        page.click(node("src/pkg"))   # the self drop ends in a click, which toggles the folder
+    page.wait_for_selector(node("src/pkg") + "[aria-expanded=true]")
+    page.reload(); page.wait_for_selector("body[data-editor=ready]", timeout=20000); page.wait_for_selector(node("src/pkg/helpers.py"))
+    check("expanded folders persist across reload", True)
+    page.click(node("src/pkg/helpers.py")); page.keyboard.press("Delete")
+    page.wait_for_selector("[data-testid=confirm-delete]")
+    check("delete asks for confirmation", "cannot be undone" in page.locator(".dialog").inner_text())
+    page.click("[data-testid=confirm-delete]"); page.wait_for_selector(node("src/pkg/helpers.py"), state="detached")
+    check("delete removes the node and closes its tab", page.locator(".tab:has-text('helpers.py')").count() == 0)
+    (pathlib.Path(sys.argv[3]) / "src" / "external.txt").write_text("hi")
+    page.wait_for_selector(node("src/external.txt"), timeout=8000)
+    check("external file changes appear through polling", True)
+    page.screenshot(path=images + "/ide-explorer.png")
     # factory
     page.click(".ab-item[data-view=factory]"); page.fill("#idea", "a text statistics tool"); page.click("#factory-start")
     page.wait_for_selector("[data-testid=checkpoint]", timeout=30000)
@@ -203,7 +251,7 @@ def main() -> int:
         if url is None:
             print("FAIL: the server did not print its URL")
             return 1
-        return subprocess.run([py, "-c", CHILD, url, str(IMAGES)]).returncode
+        return subprocess.run([py, "-c", CHILD, url, str(IMAGES), str(ws)]).returncode
     finally:
         server.terminate()
         try:

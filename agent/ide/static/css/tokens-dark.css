@@ -77,4 +77,26 @@ html[data-theme="dark"] {
   --vscode-banner-foreground: #1b1b1b;
   --vscode-agent-nodePending: #6b7079;
   --vscode-agent-nodeSkipped: #4a4d54;
+  --vscode-agent-fi-py: #4b8bbe;
+  --vscode-agent-fi-js: #cbcb41;
+  --vscode-agent-fi-ts: #519aba;
+  --vscode-agent-fi-html: #e37933;
+  --vscode-agent-fi-css: #519aba;
+  --vscode-agent-fi-json: #cbcb41;
+  --vscode-agent-fi-md: #42a5f5;
+  --vscode-agent-fi-text: #a9a9a9;
+  --vscode-agent-fi-img: #a074c4;
+  --vscode-agent-fi-cfg: #8dc149;
+  --vscode-agent-fi-sh: #89e051;
+  --vscode-agent-fi-git: #f1502f;
+  --vscode-agent-fi-docker: #2496ed;
+  --vscode-agent-fi-go: #00add8;
+  --vscode-agent-fi-rs: #dea584;
+  --vscode-agent-fi-java: #cc3e44;
+  --vscode-agent-fi-c: #599eff;
+  --vscode-agent-fi-rb: #cc342d;
+  --vscode-agent-fi-data: #dad8d8;
+  --vscode-agent-fi-folder: #c09553;
+  --vscode-agent-fi-tests: #8dc149;
+  --vscode-agent-fi-src: #42a5f5;
 }

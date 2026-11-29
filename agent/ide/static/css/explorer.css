@@ -1,0 +1,32 @@
+/* Explorer tree, inline inputs, drop targets, file icons and the context menu. */
+.side-head .grow { flex: 1; }
+.side-head .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; background: transparent; border: 0; color: var(--fg); border-radius: 4px; cursor: pointer; text-transform: none; }
+.side-head .icon-btn:hover { background: var(--vscode-list-hoverBackground); }
+.side-head label { text-transform: none; font-weight: 400; font-size: 11px; display: inline-flex; align-items: center; gap: 2px; }
+.tree { outline: none; }
+.tree:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.node { gap: 4px; padding: 0 8px; height: 22px; line-height: 22px; }
+.node:hover { background: var(--vscode-list-hoverBackground); }
+.node.selected { background: var(--vscode-list-inactiveSelectionBackground); }
+.tree:focus .node.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.node .twist { width: 12px; display: inline-flex; justify-content: center; flex: none; }
+.node .label { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.node.readonly .label { opacity: .8; }
+.node .icon { flex: none; }
+.node.drop-target, .tree.drop-target { background: var(--vscode-list-activeSelectionBackground); outline: 1px dashed var(--vscode-focusBorder); outline-offset: -1px; }
+.node.inline { cursor: text; }
+.inline-input { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--vscode-focusBorder); border-radius: 0; background: var(--vscode-input-background); color: var(--fg); }
+.inline-input.invalid { border-color: var(--err); }
+.inline-error { margin: 0 8px 2px 30px; padding: 3px 6px; font-size: 11px; background: var(--vscode-input-background); border: 1px solid var(--err); color: var(--fg); }
+.fi { fill: none; stroke: currentColor; stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
+.fi-py { color: var(--vscode-agent-fi-py); } .fi-js { color: var(--vscode-agent-fi-js); } .fi-ts { color: var(--vscode-agent-fi-ts); } .fi-html { color: var(--vscode-agent-fi-html); } .fi-css { color: var(--vscode-agent-fi-css); }
+.fi-json { color: var(--vscode-agent-fi-json); } .fi-md, .fi-readme { color: var(--vscode-agent-fi-md); } .fi-text { color: var(--vscode-agent-fi-text); } .fi-img { color: var(--vscode-agent-fi-img); } .fi-cfg { color: var(--vscode-agent-fi-cfg); }
+.fi-sh { color: var(--vscode-agent-fi-sh); } .fi-git { color: var(--vscode-agent-fi-git); } .fi-docker { color: var(--vscode-agent-fi-docker); } .fi-go { color: var(--vscode-agent-fi-go); } .fi-rs { color: var(--vscode-agent-fi-rs); }
+.fi-java { color: var(--vscode-agent-fi-java); } .fi-c { color: var(--vscode-agent-fi-c); } .fi-rb { color: var(--vscode-agent-fi-rb); } .fi-data { color: var(--vscode-agent-fi-data); }
+.fi-folder { color: var(--vscode-agent-fi-folder); } .fi-tests { color: var(--vscode-agent-fi-tests); } .fi-src { color: var(--vscode-agent-fi-src); }
+.ctx-menu { position: fixed; z-index: 100; min-width: 200px; padding: 4px 0; background: var(--vscode-editorWidget-background, var(--bg2)); color: var(--fg); border: 1px solid var(--border); border-radius: 5px; box-shadow: 0 2px 8px var(--vscode-widget-shadow); outline: none; }
+.ctx-item { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 24px; padding: 4px 22px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ctx-item:hover:not(:disabled), .ctx-item:focus:not(:disabled) { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); outline: none; }
+.ctx-item:disabled { opacity: .45; cursor: default; }
+.ctx-key { color: var(--muted); font-size: 11px; }
+.ctx-sep { height: 1px; margin: 4px 0; background: var(--border); }

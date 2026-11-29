@@ -120,7 +120,7 @@ def register(app: web.Application, server: "IdeServer") -> None:
         return web.FileResponse(STATIC_DIR / "index.html")
 
     async def workspace(request: web.Request) -> web.Response:
-        return web.json_response({"name": server.config.workspace.root.name, "stub": server.config.stub,
+        return web.json_response({"name": server.config.workspace.root.name, "root": str(server.config.workspace.root), "stub": server.config.stub,
                                   "platform_pty": sys.platform != "win32"})
 
     svc = server.services
@@ -156,6 +156,11 @@ def register(app: web.Application, server: "IdeServer") -> None:
     async def fs_delete(request: web.Request) -> web.Response:
         return web.json_response(svc.files.delete(request.query.get("path")))
 
+    @_guard
+    async def fs_changed(request: web.Request) -> web.Response:
+        raw = request.query.get("dirs", ".")
+        dirs = [d for d in raw.split(",") if d] or ["."]
+        return web.json_response(svc.files.changed(_int(request.query.get("since"), 0, 0, 10**12), dirs))
     @_guard
     async def changes_list(request: web.Request) -> web.Response:
         return web.json_response({"changes": [r.to_json(with_text=False) for r in svc.changes.list()]})
@@ -240,6 +245,7 @@ def register(app: web.Application, server: "IdeServer") -> None:
     app.router.add_get("/api/tree", tree)
     app.router.add_get("/api/file", file_get)
     app.router.add_put("/api/file", file_put)
+    app.router.add_get("/api/fs/changed", fs_changed)
     app.router.add_post("/api/fs/create", fs_create)
     app.router.add_post("/api/fs/rename", fs_rename)
     app.router.add_delete("/api/fs", fs_delete)

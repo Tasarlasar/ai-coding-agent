@@ -42,6 +42,7 @@ export const api = {
   create: (path, kind) => request('POST', '/api/fs/create', { path, kind }),
   rename: (from, to) => request('POST', '/api/fs/rename', { from, to }),
   remove: (path) => request('DELETE', '/api/fs' + q({ path })),
+  fsChanged: (since, dirs) => request('GET', '/api/fs/changed' + q({ since: String(since), dirs: dirs.join(',') })),
   changes: () => request('GET', '/api/changes'),
   change: (id) => request('GET', `/api/changes/${id}`),
   acceptAll: (ids) => request('POST', '/api/changes/accept_all', ids ? { ids } : {}),

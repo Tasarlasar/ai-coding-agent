@@ -152,7 +152,8 @@ function commands() {
     ['Preferences: Toggle light/dark theme', toggleTheme],
     ['View: Show Explorer', () => selectView('explorer')], ['View: Show Search', () => selectView('search')], ['View: Show Source Control', () => selectView('scm')],
     ['View: Show Run and Factory', () => selectView('factory')], ['View: Show Settings', () => selectView('settings')], ['View: Show Activity', () => selectView('activity')],
-    ['New file', () => explorerApi.createNode('file')], ['Focus agent chat', focusChat], ['Stop running task', stopChat],
+    ['New file', () => explorerApi.createNode('file')], ['New folder', () => explorerApi.createNode('dir')],
+    ['Reveal active file in Explorer', () => { const t = activeTab(); if (t) { selectView('explorer'); explorerApi.reveal(t.path); } }], ['Focus agent chat', focusChat], ['Stop running task', stopChat],
   ];
   openPalette('Type a command...', items.map(([label, fn]) => ({ label, value: fn })), (fn) => fn());
 }
@@ -184,6 +185,7 @@ async function boot() {
   document.title = `${wsName} · Agent IDE`;
   setStatus('ws', { icon: 'remote', text: wsName, title: 'Workspace' });
   persist = createPersist(localStorage, wsName);
+  explorerApi.setPersist(persist);
   bindWorkspace(wsName);
   onThemeChange(onTheme);
   applyTheme(currentTheme());

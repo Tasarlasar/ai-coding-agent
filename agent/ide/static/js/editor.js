@@ -145,10 +145,10 @@ export async function openFile(path, line) {
   if (line) editorApi.revealLine(line);
 }
 
-export async function closeTab(path) {
+export async function closeTab(path, force = false) {
   const tab = store.get().tabs.find((t) => t.path === path);
   if (!tab) return;
-  if (tab.dirty && !(await confirmBox('Discard changes?', `${path} has unsaved changes.`, 'Discard', true))) return;
+  if (tab.dirty && !force && !(await confirmBox('Discard changes?', `${path} has unsaved changes.`, 'Discard', true))) return;
   const tabs = store.get().tabs.filter((t) => t.path !== path);
   const model = models.get(path);
   if (model) { if (instance && instance.getModel() === model) instance.setModel(null); model.dispose(); models.delete(path); }
@@ -210,3 +210,26 @@ export async function onFsChanged(paths) {
 }
 
 export function openPaths() { return store.get().tabs.map((t) => t.path); }
+
+const under = (p, root) => p === root || p.startsWith(`${root}/`);
+// After an explorer rename or move: keep open tabs, models and view state on the new path.
+export function retargetPaths(from, to) {
+  const { tabs, active } = store.get();
+  if (!tabs.some((t) => under(t.path, from))) return;
+  const next = tabs.map((t) => {
+    if (!under(t.path, from)) return t;
+    const np = to + t.path.slice(from.length);
+    const model = models.get(t.path);
+    const text = model ? model.getValue() : t.text;
+    if (model) { if (instance && instance.getModel() === model) { suppress = true; instance.setModel(null); suppress = false; } model.dispose(); models.delete(t.path); }
+    views.delete(t.path);
+    return { ...t, path: np, text };
+  });
+  const newActive = active && under(active, from) ? to + active.slice(from.length) : active;
+  store.set({ tabs: next, active: null });
+  if (newActive) activate(newActive); else renderTabs();
+}
+// After an explorer delete: close tabs below the path without asking.
+export async function closePathsUnder(root) {
+  for (const t of store.get().tabs.filter((x) => under(x.path, root))) await closeTab(t.path, true);
+}

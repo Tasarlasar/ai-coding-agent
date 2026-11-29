@@ -15,6 +15,8 @@ HIDDEN_DEFAULT = {".git", ".venv", "node_modules", "__pycache__"}
 READ_ONLY_TOP = {".factory", ".agent"}
 BINARY_SNIFF = 8192
 MAX_PATH_CHARS = 1024
+MAX_WATCH_DIRS = 50
+MAX_CHANGED = 500
 _DRIVE = re.compile(r"^[A-Za-z]:")
 LANGUAGES = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".ts": "typescript", ".tsx": "typescript",
@@ -51,6 +53,9 @@ class FileService:
         self.workspace = workspace
         self.max_open, self.max_save = max_open, max_save
         self.on_user_change = on_user_change
+        self._token = 0
+        self._sigs: dict[str, object] = {}
+        self._changed: dict[str, int] = {}
 
     # ---- path helpers ----
     def _check(self, rel: object) -> str:
@@ -128,6 +133,28 @@ class FileService:
         entries.sort(key=lambda x: (x["type"] != "dir", x["name"].casefold()))
         return {"path": self.workspace.rel(real), "entries": entries}
 
+    def changed(self, since: int, dirs: list[str]) -> dict:
+        """Poll expanded directories: returns the change token and the dirs that changed after `since`."""
+        if len(dirs) > MAX_WATCH_DIRS:
+            raise FileError(400, "invalid", f"at most {MAX_WATCH_DIRS} directories can be watched")
+        for rel in dirs:
+            real = self._resolve(rel)
+            key = self.workspace.rel(real)
+            sig: object = None
+            try:
+                with os.scandir(real) as it:
+                    sig = hash(tuple(sorted((e.name, e.is_dir(follow_symlinks=False)) for e in it))), real.stat().st_mtime_ns
+            except OSError:
+                sig = None   # missing or unreadable: reported as changed once, then stable
+            if key in self._sigs and self._sigs[key] != sig:
+                self._token += 1
+                self._changed[key] = self._token
+                while len(self._changed) > MAX_CHANGED:
+                    self._changed.pop(next(iter(self._changed)))
+            self._sigs[key] = sig
+        wanted = {self.workspace.rel(self._resolve(d)) for d in dirs}
+        out = [d for d in wanted if self._changed.get(d, 0) > since]
+        return {"token": self._token, "changed": sorted(out)}
     def read(self, rel: str) -> dict:
         """Return a text file with its etag, or a 404/413/415 FileError."""
         real = self._resolve(rel)
@@ -222,6 +249,8 @@ class FileService:
             raise FileError(404, "not_found", "no such file or directory")
         if os.path.lexists(b):
             raise FileError(409, "exists", "the destination already exists")
+        if b == a or a in b.parents:
+            raise FileError(400, "invalid", "a folder cannot be moved into itself")
         try:
             b.parent.mkdir(parents=True, exist_ok=True)
             os.rename(a, b)
