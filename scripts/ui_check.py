@@ -113,6 +113,12 @@ with sync_playwright() as p:
     check("workspace scope disables model and key", page.locator("input[placeholder^='paste an API key'], input[placeholder^='a key is stored']").first.is_disabled())
     page.select_option("#scope", "global")
     page.screenshot(path=images + "/ide-settings.png")
+    dev = "#view tr:has(td:text-is('Developer')) input[type=text] >> nth=0"
+    page.fill(dev, "openai/ui-check-model"); page.keyboard.press("Tab"); page.wait_for_timeout(800)
+    check("per-role model saved", page.input_value(dev) == "openai/ui-check-model", page.input_value(dev))
+    page.fill(dev, ""); page.keyboard.press("Tab"); page.wait_for_timeout(800)
+    page.click(".rail-btn[data-view=activity]"); page.click(".rail-btn[data-view=settings]"); page.wait_for_selector("text=Per-role models")
+    check("clearing a per-role field persists", page.input_value(dev) == "", page.input_value(dev))
     page.click(".rail-btn[data-view=activity]"); page.wait_for_selector("table.t")
     check("activity table has roles", "Developer" in page.locator("#view").inner_text())
     bad = [t for k, t in console if re.search(r"Content.Security.Policy|Refused to", t) or k == "pageerror"]

@@ -24,7 +24,7 @@ function applyProps(el, props) {
     if (v === undefined || v === null || v === false) continue;
     if (k === 'class') el.className = v;
     else if (k === 'text') el.textContent = v;
-    else if (k === 'style') el.setAttribute('style', v);
+    else if (k === 'style') el.style.cssText = v; // CSSOM, so it works without style-src 'unsafe-inline' for attributes
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k in el && !k.includes('-')) el[k] = v;

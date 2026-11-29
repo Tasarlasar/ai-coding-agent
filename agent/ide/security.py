@@ -45,7 +45,13 @@ def tokens_equal(a: str, b: str) -> bool:
 
 
 def csp_header(port: int) -> str:
-    """The Content-Security-Policy sent with every response."""
+    """The Content-Security-Policy sent with every response.
+
+    `style-src` keeps 'unsafe-inline' on purpose: Monaco and xterm.js inject <style> elements and set style
+    attributes at runtime. Tried and rejected (ui_check, headless Chromium): `style-src 'self'` alone and
+    `style-src-elem 'unsafe-inline'` with `style-src-attr 'none'` both produced CSP violations in Monaco.
+    Residual risk is CSS injection only; scripts stay `'self'` with no eval. See docs/security.md.
+    """
     return ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; font-src 'self'; "
             f"connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; "
@@ -190,12 +196,15 @@ def build_middlewares(auth: AuthState, port_of: Callable[[], int]) -> list:
             return await handler(request)
         candidate = request.query.get("t")
         if request.method == "GET" and request.path == "/" and candidate is not None:
-            if auth.throttled("token"):
-                return _limited()
+            if candidate == "":
+                return _json(401, "unauthorized")  # empty token is no credential: never counted
+            # The exchange runs first so a valid launch token is never locked out by wrong guesses.
             if auth.exchange(candidate, request.remote):
                 resp = web.Response(status=302, headers={"Location": "/"})
                 resp.set_cookie(COOKIE, auth.session_secret, httponly=True, samesite="Strict", path="/")
                 return resp
+            if auth.throttled("token"):
+                return _limited()
             auth.note_failure("token")
             return _json(401, "unauthorized")
         if cookie is None or cookie == "":

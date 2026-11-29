@@ -99,7 +99,7 @@ def test_same_length_wrong_token_and_throttle(tmp_path):
                     assert r.status == 401
             async with session.get(f"{base}/?t={wrong}") as r:
                 assert r.status == 429 and "Retry-After" in r.headers
-            # a valid launch token is also refused while throttled, but valid cookies never are
+            # valid cookies and the valid launch token are never throttled
             async with aiohttp.ClientSession() as bare:
                 async with bare.get(f"{base}/api/workspace", headers={"Cookie": f"agent_ide={server.config.session_secret}"}) as r:
                     assert r.status == 200
@@ -182,7 +182,7 @@ def test_wrong_tokens_are_throttled_and_the_window_expires(tmp_path):
             for _ in range(security.FAIL_LIMIT):
                 async with session.get(f"{base}/?t={wrong}") as r:
                     assert r.status == 401
-            async with session.get(f"{base}/?t={server.config.token}", allow_redirects=False) as r:
+            async with session.get(f"{base}/?t={wrong}") as r:
                 assert r.status == 429  # presented-credential brute force is still limited
             clock.t += security.FAIL_WINDOW_S - 1
             async with session.get(f"{base}/?t={wrong}") as r:
@@ -217,3 +217,20 @@ def test_auth_state_counts_per_kind_with_a_fake_clock():
     assert state.throttled("cookie") and not state.throttled("token")
     clock.t += security.FAIL_WINDOW_S + 0.1
     assert not state.throttled("cookie")
+
+def test_valid_token_works_while_wrong_tokens_are_throttled_and_empty_token_is_uncounted(tmp_path):
+    clock = Clock()
+    async def go():
+        async with running(tmp_path, authed=False, clock=clock) as (server, session, base):
+            for _ in range(50):
+                async with session.get(f"{base}/?t=") as r:
+                    assert r.status == 401
+            wrong = "d" * len(server.config.token)
+            for _ in range(security.FAIL_LIMIT):
+                async with session.get(f"{base}/?t={wrong}") as r:
+                    assert r.status == 401  # the empty tokens above did not count
+            async with session.get(f"{base}/?t={wrong}") as r:
+                assert r.status == 429
+            async with session.get(f"{base}/?t={server.config.token}", allow_redirects=False) as r:
+                assert r.status == 302
+    run(go())
