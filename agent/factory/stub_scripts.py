@@ -125,6 +125,9 @@ from textstats.report import render_report
 def main(argv: list[str] | None = None) -> int:
     """Print the word report for the file named in argv."""
     args = sys.argv[1:] if argv is None else argv
+    if args in (["--help"], ["-h"]):
+        print("usage: python -m textstats FILE")
+        return 0
     if len(args) != 1:
         print("usage: python -m textstats FILE")
         return 2
@@ -262,6 +265,9 @@ from textstats.report import render_report
 def main(argv: list[str] | None = None) -> int:
     """Print the word report for the file named in argv, limited by --top N."""
     args = list(sys.argv[1:] if argv is None else argv)
+    if args in (["--help"], ["-h"]):
+        print("usage: python -m textstats FILE [--top N]")
+        return 0
     top = None
     if "--top" in args:
         i = args.index("--top")
