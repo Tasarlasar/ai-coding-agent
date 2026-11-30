@@ -122,3 +122,67 @@ def test_per_role_and_numeric_fields_can_be_cleared_back_to_the_default(tmp_path
             assert (await put("global", "factory.roles.Tester.model", None))[0] == 200
             assert not (ws / ".agent" / "factory.json").read_text().strip().strip("{}").strip() if (ws / ".agent" / "factory.json").exists() else True
     run(go())
+def test_clear_role_field_with_delete_and_persist(tmp_path):
+    async def go():
+        async with running(tmp_path) as (server, s, base):
+            h = {"Origin": base}
+            async with s.put(base + "/api/settings", json={"scope": "global", "key": "factory.roles.Developer.model", "value": "dev-model"}, headers=h) as r:
+                assert r.status == 200
+            async with s.delete(base + "/api/settings", params={"scope": "global", "key": "factory.roles.Developer.model"}, headers=h) as r:
+                body = await r.json()
+                assert r.status == 200 and body["settings"]["roles"]["Developer"]["model"] is None
+            async with s.get(base + "/api/settings") as r:
+                assert (await r.json())["roles"]["Developer"]["model"] is None
+            assert "dev-model" not in config.global_config_path().read_text()
+            async with s.delete(base + "/api/settings", params={"scope": "workspace", "key": "factory.roles.Developer.model"}, headers=h) as r:
+                assert r.status == 403
+            async with s.delete(base + "/api/settings", params={"scope": "global", "key": "bogus"}, headers=h) as r:
+                assert r.status == 400
+            async with s.delete(base + "/api/settings", params={"scope": "global"}, headers=h) as r:
+                assert r.status == 400
+    run(go())
+def test_delete_requires_origin_and_auth(tmp_path):
+    async def go():
+        async with running(tmp_path) as (server, s, base):
+            async with s.delete(base + "/api/settings", params={"scope": "global", "key": "max_steps"}, headers={"Origin": "http://evil.example"}) as r:
+                assert r.status == 403
+        async with running(tmp_path, authed=False) as (server, s, base):
+            async with s.get(base + "/api/settings/raw", params={"scope": "global"}) as r:
+                assert r.status in (401, 403)
+    run(go())
+def test_raw_json_view_masks_secrets_and_has_no_key_in_any_response(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_API_KEY", "env-secret-value-9999")
+    async def go():
+        async with running(tmp_path) as (server, s, base):
+            h = {"Origin": base}
+            secret = "sk-raw-view-secret-4242"
+            async with s.post(base + "/api/settings/api_key", json={"key": secret}, headers=h) as r:
+                assert r.status == 200
+            # a hand-edited file with a secret-looking field must still be masked
+            path = config.global_config_path()
+            data = json.loads(path.read_text()) if path.exists() else {}
+            data.update({"api_key": "sk-hand-edited-777", "factory": {"roles": {"Developer": {"model": "m", "api_key": "sk-role-888", "api_key_env": "MY_KEY_VAR"}}}})
+            path.write_text(json.dumps(data))
+            ws = server.config.workspace.root
+            (ws / ".agent").mkdir(exist_ok=True)
+            (ws / ".agent" / "config.json").write_text(json.dumps({"max_steps": 9, "token": "tok-999"}))
+            seen = []
+            for url in ("/api/settings", "/api/settings/raw?scope=global", "/api/settings/raw?scope=workspace"):
+                async with s.get(base + url) as r:
+                    assert r.status == 200
+                    seen.append(await r.text())
+            blob = "\n".join(seen)
+            for leak in (secret, "env-secret-value-9999", "sk-hand-edited-777", "sk-role-888", "tok-999"):
+                assert leak not in blob, leak
+            assert "MY_KEY_VAR" in seen[1] and "********" in seen[1] and json.loads(json.loads(seen[2])["files"][0]["text"])["max_steps"] == 9
+            async with s.get(base + "/api/settings/raw?scope=elsewhere") as r:
+                assert r.status == 400
+            async with s.get(base + "/api/settings") as r:
+                body = await r.json()
+            assert body["security"]["bind"].startswith("127.0.0.1") and ".agent" in body["security"]["protected_dirs"]
+            assert body["key_set"] is True
+    run(go())
+def test_static_pages_reference_existing_icons_and_files():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "agent" / "ide" / "static"
+    assert (root / "css" / "settings.css").exists() and "settings.css" in (root / "index.html").read_text()

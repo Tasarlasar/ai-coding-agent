@@ -212,6 +212,13 @@ def register(app: web.Application, server: "IdeServer") -> None:
         return web.json_response({"ok": True, "settings": svc.settings.view()})
 
     @_guard
+    async def settings_delete(request: web.Request) -> web.Response:
+        svc.settings.save(request.query.get("scope"), request.query.get("key"), None)
+        return web.json_response({"ok": True, "settings": svc.settings.view()})
+    @_guard
+    async def settings_raw(request: web.Request) -> web.Response:
+        return web.json_response(svc.settings.raw_files(request.query.get("scope")))
+    @_guard
     async def settings_key(request: web.Request) -> web.Response:
         body = await read_json(request)  # the body is never logged
         svc.settings.save_api_key(body.get("key"))
@@ -290,6 +297,8 @@ def register(app: web.Application, server: "IdeServer") -> None:
     app.router.add_get("/ws/terminal", svc.terminal.handler)
     app.router.add_get("/api/settings", settings_get)
     app.router.add_put("/api/settings", settings_put)
+    app.router.add_delete("/api/settings", settings_delete)
+    app.router.add_get("/api/settings/raw", settings_raw)
     app.router.add_post("/api/settings/api_key", settings_key)
     app.router.add_post("/api/settings/honor_loosening", settings_honor)
     app.router.add_get("/api/usage", usage)

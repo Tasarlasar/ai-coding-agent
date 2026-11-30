@@ -21,6 +21,7 @@ let suppress = 0;
 let lastActive = null;
 let dragTab = null;
 let keysInstalled = false;
+let userOptions = {};
 const docs = new Map();         // path -> {path, language, readonly, etag, dirty, text, savedVersion}
 const models = new Map();       // path -> monaco model
 const viewStates = new Map();   // `${gid}|${path}` -> saved editor view state
@@ -64,6 +65,7 @@ export const editorApi = {
       severity: k.severity, message: k.message, source: k.source || k.owner, owner: k.owner }));
   },
   setPersist(p) { persist = p; },
+  setOptions(opts) { userOptions = { ...opts }; views.forEach((v) => v.editor && v.editor.updateOptions(userOptions)); },
   setTheme(id) { theme = id; if (monaco) monaco.editor.setTheme(themeById(id).monaco); },
   getValue() { const m = activeTab() && models.get(activeTab().path); return m ? m.getValue() : ''; },
   setReadOnly(flag) { const e = activeEditor(); if (e) e.updateOptions({ readOnly: flag }); },
@@ -176,6 +178,7 @@ function ensureEditor(v) {
   const ed = monaco.editor.create(v.host, {
     model: null, automaticLayout: true, minimap: { enabled: true, renderCharacters: false, maxColumn: 100 }, fontSize: 13, fontFamily: FONT, theme: themeById(theme).monaco,
     scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 4, fixedOverflowWidgets: true, accessibilitySupport: 'auto', bracketPairColorization: { enabled: true },
+    ...userOptions,
   });
   ed.onDidChangeCursorPosition(() => { if (v.gid === state.activeGroup) updateStatus(); });
   ed.onDidChangeCursorSelection(() => { if (v.gid === state.activeGroup) updateStatus(); });

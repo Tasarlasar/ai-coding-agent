@@ -1,20 +1,33 @@
 """Settings for the IDE: the same files and validation as the CLI /config menu. Never returns key values."""
 from __future__ import annotations
 
+import json
 import os
+import re
 import threading
 from typing import Any, Mapping
 
 from agent import config
 from agent.config import CATEGORIES, ConfigError, LoadedSettings, UNSET
 from agent.factory import config as fconfig
-from agent.ide.files import FileError
+from agent.ide.files import READ_ONLY_TOP, FileError
 from agent.ide.runs import ROLE_NAMES
 
 GLOBAL_ONLY_KEYS = ("model", "api_base", "api_key")
 FACTORY_VIEW_KEYS = ("concurrency", "debug_max_rounds", "max_corrections", "max_revisions", "git_commits",
                      "fail_fast", "checkpoints", "test_command")
 MAX_KEY_CHARS = 4096
+SECRET_NAME = re.compile(r"(api[_-]?key|token|secret|password|credential)$", re.I)
+MASK = "********"
+MAX_RAW_CHARS = 200_000
+def mask_secrets(value: Any) -> Any:
+    """Copy of parsed JSON with the value of every secret-looking key replaced. `*_env` names stay (they are names, not keys)."""
+    if isinstance(value, dict):
+        return {k: (MASK if SECRET_NAME.search(str(k)) and not isinstance(v, (dict, list)) else mask_secrets(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_secrets(v) for v in value]
+    return value
 
 
 class SettingsService:
@@ -63,8 +76,37 @@ class SettingsService:
             "loosened": dict(raw.loosened), "honor_loosening": self.honor_loosening,
             "key_set": config.resolve_api_key(os.environ) is not None,
             "factory": factory, "roles": roles, "categories": list(CATEGORIES),
+            "security": self.security_view(),
         }
 
+    def raw_files(self, scope: object) -> dict:
+        """The settings file(s) of one scope as masked JSON text for the read-only JSON view."""
+        if scope not in ("global", "workspace"):
+            raise FileError(400, "invalid", "scope must be global or workspace")
+        paths = ([("config.json (global)", config.global_config_path())] if scope == "global" else
+                 [(".agent/config.json", config.workspace_config_path(self.workspace.root)),
+                  (".agent/factory.json", fconfig.workspace_factory_path(self.workspace.root))])
+        files = []
+        for name, path in paths:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                files.append({"name": name, "exists": False, "text": "{}\n"})
+                continue
+            except OSError as exc:
+                files.append({"name": name, "exists": True, "text": f"// could not read: {exc.strerror}\n"})
+                continue
+            try:
+                shown = json.dumps(mask_secrets(json.loads(text)), indent=2) + "\n"
+            except ValueError:
+                shown = "// the file is not valid JSON; fix it on disk\n"
+            files.append({"name": name, "exists": True, "text": shown[:MAX_RAW_CHARS]})
+        return {"scope": scope, "files": files}
+    def security_view(self) -> dict:
+        """Read-only facts for the Security section. No tokens or keys."""
+        return {"bind": "127.0.0.1 only", "auth": "launch link token (HttpOnly cookie) and same-origin checks",
+                "protected_dirs": sorted(READ_ONLY_TOP), "key_storage": "credentials file (0600) or environment variable",
+                "workspace_loosening": "ignored until you honor it"}
     def save(self, scope: object, key: object, value: object) -> None:
         """Save one setting. Raises FileError 400 invalid or 403 global_only."""
         if scope not in ("global", "workspace") or not isinstance(key, str) or not key:

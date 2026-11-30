@@ -14,7 +14,8 @@ import * as git from './services/git.js';
 import { focusSearch, mountSearch, unmountSearch } from './search.js';
 import { pendingTotal, recordedToast, waitingToast } from './review.js';
 import { onPermissionRequest, onPermissionResolved, restorePermissions } from './permissions.js';
-import { showSettings } from './settings.js';
+import { applyEditorPrefs, initSettings, showSettings } from './settings.js';
+import { initWelcome, markSeen, renderWelcome, wantWelcome } from './views/welcome.js';
 import { installShortcuts } from './shortcuts.js';
 import { app, store } from './store.js';
 import { openTerminal, terminalOpen, focusTerminal, setTerminalTheme } from './terminal.js';
@@ -92,6 +93,7 @@ function stubView(side, title, ...body) {
   side.append(h('div', { class: 'view-title', text: title }), h('div', { class: 'muted', style: 'padding:6px 20px;display:flex;flex-direction:column;gap:8px;align-items:flex-start' }, ...body));
 }
 function setView(name) {
+  welcomeOpen = false;
   store.set({ view: name });
   refreshModel();
   setActive(RAIL_OF[name] || name);
@@ -113,9 +115,9 @@ function setView(name) {
     center.classList.remove('hidden');
     clear(center);
     if (name === 'factory') { mountFactorySide(side); renderFactoryView(); }
-    else side.append(h('div', { class: 'side-head', text: name === 'settings' ? 'Settings' : 'Activity' }),
-      h('div', { class: 'muted', style: 'padding:0 10px', text: name === 'settings' ? 'Permissions, model, API key, limits and per-role models.' : 'What agents changed, by role and run.' }));
-    if (name === 'settings') showSettings();
+    else if (name !== 'settings') side.append(h('div', { class: 'side-head', text: 'Activity' }),
+      h('div', { class: 'muted', style: 'padding:0 10px', text: 'What agents changed, by role and run.' }));
+    if (name === 'settings') showSettings(side);
     if (name === 'activity') showActivity();
   }
 }
@@ -170,6 +172,23 @@ const quickDeps = {
   gotoLine: (line, col) => { if (!activeTab()) { toast('Open a file first to go to a line.', 'info', 3000); return; } editorApi.revealLine(line, col || 1); },
 };
 let cachedFiles = [];
+let welcomeOpen = false;
+function closeWelcome() {
+  if (!welcomeOpen) return;
+  welcomeOpen = false;
+  $('#view').classList.add('hidden');
+  const t = activeTab();
+  if (t) activate(t.path);
+}
+function openWelcome() {
+  const v = store.get().view;
+  if (v === 'settings' || v === 'factory' || v === 'activity') setView('explorer');
+  welcomeOpen = true;
+  const center = $('#view');
+  center.classList.remove('hidden');
+  renderWelcome(center);
+  markSeen();
+}
 // Opens at once (typing right after the shortcut must not be lost); the file list fills in when it arrives.
 function showQuickInput(initial) {
   openQuickInput(initial, quickDeps);
@@ -205,6 +224,8 @@ function registerCommands() {
   reg('Git: Refresh', () => git.refresh());
   reg('View: Show Run and Factory', () => selectView('factory'));
   reg('View: Show Settings', () => selectView('settings'));
+  reg('Help: Welcome', openWelcome);
+  reg('Preferences: Open Settings (JSON)', () => { selectView('settings'); setTimeout(() => { const b = $('#settings-json-btn'); if (b && b.textContent.startsWith('Open')) b.click(); }, 400); });
   reg('View: Show Activity', () => selectView('activity'));
   reg('Focus agent chat', focusChat, 'mod+l');
   reg('Stop running task', stopChat);
@@ -282,6 +303,9 @@ async function boot() {
   explorerApi.setPersist(persist);
   editorApi.setPersist(persist);
   app.reveal = (path) => { selectView('explorer'); explorerApi.reveal(path); };
+  initSettings({ persist, editor: editorApi });
+  initWelcome(persist, { openPaths, openFile: (p) => openFile(p), close: closeWelcome });
+  editorApi.watchModels((e) => { if (e.type === 'open') closeWelcome(); });
   refreshModel();
   workspaceFiles().then((f) => { cachedFiles = f; }).catch(() => {});   // warm the quick open index
   bindWorkspace(wsName);
@@ -308,7 +332,7 @@ async function boot() {
   setView(first);
   if (!getLayout().sideVisible) setActive(null);
   app.ws = createSocket({ onEvent, onSnapshot, onStatus: setConn });
-  try { await editorApi.init(currentTheme()); initProblems(editorApi); await restoreTabs().catch(() => {}); document.body.dataset.editor = 'ready'; }
+  try { await editorApi.init(currentTheme()); initProblems(editorApi); await restoreTabs().catch(() => {}); applyEditorPrefs(); document.body.dataset.editor = 'ready'; if (wantWelcome(openPaths().length > 0)) openWelcome(); }
   catch (e) { toast(`The code editor failed to load: ${e.message}`, 'error', 10000); document.body.dataset.editor = 'failed'; }
 }
 boot();
