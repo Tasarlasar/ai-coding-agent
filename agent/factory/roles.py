@@ -69,7 +69,8 @@ Every REQ must be covered by a DES entry: '### DES-n: title', fields covers: [RE
 interfaces: see below with exactly one fenced python or text block holding the signatures.
 Every DES must be implemented by a TASK: '### TASK-n: title', fields implements: [DES-n], reqs: [REQ-n],
 owns: [relative file paths, never tests/, docs/, scripts/, .github/, CHANGELOG.md or VERSION], depends: [TASK-n] or [], role: Developer.
-Tasks that can run in parallel must own different files. Also write handoffs/design.md ('## Summary').""",
+Tasks that can run in parallel must own different files. Plan only source-code tasks: do not create tasks
+for tests, test fixtures or docs, because the Tester and Writer roles produce those. Also write handoffs/design.md ('## Summary').""",
               READ_TOOLS + ("write_file", "unknown"),
               lambda c: _run(c, "design.md", "tasks.md", "handoffs/design.md"), 15))
 _add(RoleSpec("Developer", _COMMON + """

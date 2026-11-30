@@ -199,7 +199,10 @@ def _check_tasks(name: str, doc: Document, ctx: ValidationContext, out: list[Pro
                    or p in ("CHANGELOG.md", "RELEASE_NOTES.md", "VERSION")
                    or p in ("tests", "docs") or _GLOB.search(p) or "\\" in p)
             if bad:
-                out.append(Problem("bad_owns", name, t.id, t.line, f"{t.id}: invalid owns path '{p}'"))
+                hint = (" (tests/, docs/, scripts/, CI and release files are written by other roles; "
+                        "delete this task instead of changing its owns)"
+                        if p.startswith(("tests", "docs", "scripts", ".github")) else "")
+                out.append(Problem("bad_owns", name, t.id, t.line, f"{t.id}: invalid owns path '{p}'{hint}"))
         for d in t.list_field("depends"):
             if d == t.id:
                 out.append(Problem("bad_depends", name, t.id, t.line, f"{t.id} depends on itself"))

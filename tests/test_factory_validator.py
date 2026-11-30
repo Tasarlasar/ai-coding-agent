@@ -55,6 +55,8 @@ def test_owns_depends_bad_paths_and_inversion():
     assert "owns_dep_inversion" in codes(ps)
     bad = TASKS.replace("[pkg/counter.py]", "[/etc/passwd]").replace("[pkg/report.py]", "[tests/x.py]")
     assert "bad_owns" in codes(validate_stage("design", docs(**{"tasks.md": bad})))
+    msgs = [p.message for p in validate_stage("design", docs(**{"tasks.md": bad})) if p.code == "bad_owns"]
+    assert any("delete this task" in m for m in msgs)
     assert "task_no_owns" in codes(validate_stage("design", docs(**{"tasks.md": TASKS.replace("[pkg/report.py]", "[]")})))
     cyc = TASKS.replace("owns: [pkg/counter.py]\ndepends: []", "owns: [pkg/counter.py]\ndepends: [TASK-2]").replace(
         "owns: [pkg/report.py]\ndepends: []", "owns: [pkg/report.py]\ndepends: [TASK-1]")
