@@ -196,7 +196,7 @@ def _check_tasks(name: str, doc: Document, ctx: ValidationContext, out: list[Pro
         for p in owns:
             bad = (p.startswith("/") or ".." in p.split("/") or "\0" in p
                    or p.startswith((".factory", ".agent", "tests/", "docs/", ".github/", "scripts/"))
-                   or p in ("CHANGELOG.md", "VERSION")
+                   or p in ("CHANGELOG.md", "RELEASE_NOTES.md", "VERSION")
                    or p in ("tests", "docs") or _GLOB.search(p) or "\\" in p)
             if bad:
                 out.append(Problem("bad_owns", name, t.id, t.line, f"{t.id}: invalid owns path '{p}'"))

@@ -23,6 +23,7 @@ from agent.factory.agents import (AgentOutcome, ProviderFactory, RunContext, cha
 from agent.factory.checkpoints import CheckpointController
 from agent.factory.clock import SystemClock
 from agent.factory.config import FactorySettings, resolve_role_model, resolve_test_command
+from agent.factory import delivery
 from agent.factory.debug_loop import DebugLoop, debug_scope
 from agent.factory.events import EventBus
 from agent.factory.executor import NodeResult, ParallelExecutor
@@ -399,9 +400,10 @@ class FactoryRunner:
             elif nid == "documentation:gate":
                 res = self._single_gate("documentation", "documentation:final")
             elif nid == "quality:gate":
+                self._quality_report()
                 res = self._single_gate("quality", "quality:review", review=False)
             elif nid == "security:gate":
-                res = self._single_gate("security", "security:audit", review=False)
+                res = self._security_report() or self._single_gate("security", "security:audit", review=False)
             elif nid == "release:gate":
                 res = self._single_gate("release", "release", review=False)
             elif nid == "acceptance:matrix":
@@ -474,7 +476,7 @@ class FactoryRunner:
         if out.ok and self.fs.git_commits and nid.startswith("TASK-") and owns:
             self._commit(owns, nid, role)
         if out.ok and self.fs.git_commits and nid == "release":
-            self._commit(("CHANGELOG.md", "VERSION"), nid, role)
+            self._commit(("CHANGELOG.md", "RELEASE_NOTES.md", "VERSION"), nid, role)
         return NodeResult(out.ok, out.error)
 
     def _facts(self) -> str:
@@ -490,11 +492,70 @@ class FactoryRunner:
                          if s in self.fs.stages)
         return matrix_gaps(docs, None if last is None else last.passed, expected)
 
+    def _reports_dir(self) -> Path:
+        d = self.workspace.root / ".factory" / "reports"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _quality_report(self) -> None:
+        """Runtime: run the installed quality tools and write .factory/reports/quality.md."""
+        results = delivery.run_quality(self.workspace.root, self.store.last_test_run)
+        (self._reports_dir() / "quality.md").write_text(delivery.render_quality(results), encoding="utf-8")
+        self._quality_summary = ", ".join(f"{r.name} {r.status}" for r in results)
+        for r in delivery.quality_failures(results):
+            self.bus.publish("warning", stage="quality", message=f"{r.name} failed: {r.detail}")
+
+    def _security_report(self) -> NodeResult | None:
+        """Runtime: scan for secrets, injection and smells; write security.md. Fails on high findings."""
+        root = self.workspace.root
+        findings = delivery.scan_project(root)
+        (self._reports_dir() / "security.md").write_text(
+            delivery.render_security(findings, len(delivery.iter_files(root))), encoding="utf-8")
+        high = delivery.blocking(findings)
+        self._security_summary = f"{len(high)} high, {len(findings) - len(high)} other finding(s)"
+        if high:
+            return NodeResult(False, "security scan found: " + "; ".join(
+                f"{f.rule} at {f.file}:{f.line}" for f in high[:5]))
+        return None
+
     def _acceptance_matrix(self) -> NodeResult:
-        """Runtime step: write the full traceability matrix and publish its gaps."""
+        """Runtime step: fill missing delivery files, write the trace matrix and DELIVERY_REPORT.md,
+        and fail when any requirement is not mapped to design, task, test and documentation."""
+        root = self.workspace.root
+        docs = self.store.parse_all()
+        commands = parse_commands(docs.get("design.md"))[0]
+        written = delivery.scaffold(root, docs, self.idea.split("\n\n")[0], commands)
+        for rel in written:
+            self.user_touched.add(rel)
+        if written:
+            self.bus.publish("warning", stage="acceptance", message="generated missing delivery files: " + ", ".join(written))
         self._write_trace()
-        gaps = self._gaps(self.store.parse_all())
+        gaps = self._gaps(docs)
+        expected = tuple(t for t, s in (("TASK", "coding"), ("TEST", "testing"), ("DOC", "documentation"))
+                         if s in self.fs.stages)
+        rows = delivery.build_matrix(docs, expected)
+        last = self.store.last_test_run
+        passed = None if last is None else last.passed
+        problems = delivery.acceptance_problems(rows, passed, "testing" in self.fs.stages)
+        reports = self._reports_dir()
+        (reports / "trace-matrix.md").write_text(delivery.render_matrix(rows, passed), encoding="utf-8")
+        tests = ("not run" if last is None else
+                 f"{'passed' if last.passed else 'FAILED'}: `{last.command}`" +
+                 (f" ({last.passed_n} passed of {last.total})" if last.total else ""))
+        built = sorted({c["path"] for c in read_changes(self.store.dir / "changes")}
+                       | set(written)) or [p.relative_to(root).as_posix() for p in delivery.iter_files(root)]
+        report = delivery.render_delivery(
+            self.idea.split("\n\n")[0], self.store.run_id, rows, tests,
+            delivery.run_steps(delivery.detect_stack(root, commands), delivery.project_name(root), commands),
+            built, self.warnings[-5:], getattr(self, "_quality_summary", "not run"),
+            getattr(self, "_security_summary", "not run"), problems)
+        (root / "DELIVERY_REPORT.md").write_text(report, encoding="utf-8")
+        (reports / "DELIVERY_REPORT.md").write_text(report, encoding="utf-8")
+        self.user_touched.add("DELIVERY_REPORT.md")
         self.bus.publish("acceptance_matrix", gaps=gaps[:20], count=len(gaps))
+        unm = delivery.unmapped(rows)
+        if unm:
+            return NodeResult(False, "acceptance failed, unmapped requirements: " + "; ".join(unm[:5]))
         return NodeResult(True)
 
     def _agent(self, role: str, node_id: str, line: str, text: str, owns: tuple, stage: str,

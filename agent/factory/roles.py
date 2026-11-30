@@ -6,7 +6,7 @@ from typing import Callable
 
 READ_TOOLS = ("read_file", "list_dir", "search")
 ALL_TOOLS = ("read_file", "write_file", "edit_file", "list_dir", "search", "run_shell")
-FORBIDDEN_DEV = ("tests/", "docs/", ".factory/", ".agent/", ".github/", "scripts/", "CHANGELOG.md", "VERSION")
+FORBIDDEN_DEV = ("tests/", "docs/", ".factory/", ".agent/", ".github/", "scripts/", "CHANGELOG.md", "RELEASE_NOTES.md", "VERSION")
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,7 @@ def _developer(ctx: ScopeContext) -> tuple:
 def _reviewer_scope(ctx: ScopeContext) -> tuple:
     extra = ("code-review.md", "handoffs/quality.md") if ctx.stage == "quality" else ()
     return _run(ctx, f"reviews/{ctx.stage}.md", *extra)
-DEVOPS_FILES = ("CHANGELOG.md", "VERSION", "scripts/**", ".github/workflows/**", "Dockerfile", ".dockerignore", "Makefile")
+DEVOPS_FILES = ("CHANGELOG.md", "RELEASE_NOTES.md", "VERSION", "scripts/**", ".github/workflows/**", "Dockerfile", ".dockerignore", "Makefile")
 ROLES: dict[str, RoleSpec] = {}
 
 
@@ -118,7 +118,7 @@ saying what you checked. Open high findings fail the run.""",
               READ_TOOLS + ("write_file", "unknown"),
               lambda c: _run(c, "security.md", "handoffs/security.md"), 12))
 _add(RoleSpec("DevOps", _COMMON + """
-Task: prepare the release. Write CHANGELOG.md (Keep a Changelog headings; every list item cites a REQ ID and
+Task: prepare the release. Write CHANGELOG.md and RELEASE_NOTES.md (Keep a Changelog headings; every list item cites a REQ ID and
 you never invent features), a VERSION file with a x.y.z version, and release.md (section Release) with one
 entry '### REV-n: Release x.y.z' and fields version, tag (v<version>) and files: [paths you wrote]. You may also
 write scripts/, .github/workflows/, Dockerfile, .dockerignore and Makefile when the design calls for them. Never

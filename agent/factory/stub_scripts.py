@@ -211,6 +211,8 @@ rationale: The tool is a local command line program that reads the file the user
 """
 CHANGELOG_MD = ("# Changelog\n\n## [0.1.0]\n\n### Added\n- Count words in a text file (REQ-1)\n"
                 "- Render a frequency report (REQ-2)\n- Command line entry point (REQ-3)\n")
+RELEASE_NOTES_MD = ("# Release 0.1.0\n\nTag: `v0.1.0` (create it yourself after review).\n\n"
+                    "- Count words, render a report, command line entry (REQ-1, REQ-2, REQ-3)\n")
 RELEASE_MD = _fm("release", "release", "DevOps") + """## Release
 ### REV-1: Release 0.1.0
 version: 0.1.0
@@ -328,6 +330,7 @@ class StubProviderFactory:
             return script((run + "security.md", SECURITY_MD, "security audit"))
         if role == "DevOps":
             return script(("CHANGELOG.md", CHANGELOG_MD, "changelog from the requirements"),
+                          ("RELEASE_NOTES.md", RELEASE_NOTES_MD, "release notes"),
                           ("VERSION", "0.1.0\n", "release version"),
                           (run + "release.md", RELEASE_MD, "release record"))
         if role == "Integrator":
