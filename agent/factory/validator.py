@@ -7,13 +7,14 @@ from typing import Callable, Mapping
 
 from agent.factory.formats import (ID_RE, REQUIRED_FRONT, STATUSES, Document, Entry,
                                    fenced_blocks)
+from agent.factory.stacks import parse_commands, validate_commands
 
 FILE_TYPE = {"spec.md": "REQ", "design.md": "DES", "tasks.md": "TASK", "tests.md": "TEST",
              "docs.md": "DOC", "questions.md": "UNKNOWN", "code-review.md": "CR",
              "security.md": "SEC", "release.md": "REV"}
 REQUIRED_SECTIONS = {
     "spec.md": ("Summary", "Requirements", "Assumptions", "Out of scope"),
-    "design.md": ("Overview", "Decisions"),
+    "design.md": ("Overview", "Decisions", "Run commands"),
     "tasks.md": ("Tasks",),
     "tests.md": ("Strategy", "Tests"),
     "docs.md": ("Documents",),
@@ -71,6 +72,7 @@ class ValidationContext:
     max_tasks: int = 30
     file_exists: Callable[[str], bool] | None = None  # workspace path check for findings (None = skip)
     gaps: tuple = ()  # must-requirement gaps found by the acceptance matrix
+    stack: str | None = None  # stack the user chose; the design must use it
 
 
 def _num(id_: str) -> int:
@@ -348,6 +350,11 @@ def validate_stage(stage: str, docs: Mapping[str, Document], prev: Mapping[str, 
             _check_acceptance(name, doc, ctx, out)
         if name == "tasks.md":
             _check_tasks(name, doc, ctx, out)
+        if name == "design.md" and "Run commands" in doc.section_names():
+            cmds, problems = parse_commands(doc)
+            line = next(s.line for s in doc.sections if s.name == "Run commands")
+            for msg in problems + validate_commands(cmds, ctx.stack):
+                out.append(Problem("bad_run_commands", name, None, line, msg))
         if name in ("spec.md", "design.md"):
             for e in doc.entries:
                 if re.search(r"(?m)^\s*UNKNOWN:", e.body):

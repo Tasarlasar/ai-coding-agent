@@ -16,3 +16,4 @@ class TestRun:
     failed_n: int | None = None
     passed_n: int | None = None
     command: str = ""
+    skipped: bool = False  # the runner was not available; `passed` is True and `output` says why

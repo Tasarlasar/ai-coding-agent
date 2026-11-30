@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,7 +27,7 @@ from agent.factory.debug_loop import DebugLoop, debug_scope
 from agent.factory.events import EventBus
 from agent.factory.executor import NodeResult, ParallelExecutor
 from agent.factory.graph import Node, build_static_nodes, expand_tasks
-from agent.factory.metrics import parse_pytest_summary
+from agent.factory.metrics import parse_node_summary, parse_pytest_summary
 from agent.factory.recorder import MetricsRecorder
 from agent.factory.report import read_changes, render_report
 from agent.factory.roles import ROLES
@@ -34,6 +35,7 @@ from agent.factory.scheduler import Scheduler, SchedulerStuck, Status
 from agent.factory.scopes import audit_changes, audit_ignored, matches
 from agent.factory.slicing import SliceRequest, build_slice
 from agent.factory.gitlock import GitGuard
+from agent.factory.stacks import allowed_prefixes, architect_advice, parse_commands, requested_stack, tool_needed
 from agent.factory.store import RunStore, UserTouched, snapshot_hashes
 from agent.factory.testrun import TestRun
 from agent.factory.trace import build_trace, matrix_gaps
@@ -97,6 +99,17 @@ def _sha_file(path: Path) -> str | None:
 
 def _sha_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+TEST_TIMEOUT_S = 300
+class _TimeoutSettings:
+    """Settings view that gives the shell tool the test timeout and delegates everything else."""
+    def __init__(self, base: Any, seconds: int) -> None:
+        self._base = base
+        self.shell_timeout_s = seconds
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._base, name)
+def _with_timeout(base: Any, seconds: int) -> Any:
+    """Return `base` with the shell timeout replaced by `seconds` (tests may run longer than a chat command)."""
+    return _TimeoutSettings(base, seconds)
 class FactoryRunner:
     """Runs the factory for one idea. Create it, subscribe to `bus`, then `start()` or `run()`."""
 
@@ -132,6 +145,7 @@ class FactoryRunner:
         self.terminal_active = terminal_active
         self.checkpoints = CheckpointController(self.bus, fs.checkpoints, auto_checkpoints, self.cancel, self.store)
         self.test_executor = test_executor
+        self.test_timeout_s = TEST_TIMEOUT_S
         self.git_guard = GitGuard(workspace.root, True, self.bus)  # one lock for the whole run
         self.session_allow = session_allow if session_allow is not None else set()
         self.confirm = confirm or (lambda p: "no")
@@ -414,7 +428,8 @@ class FactoryRunner:
             return "Analyst", "Write spec.md and the requirements handoff from the idea.", s.text, (), "requirements"
         if node_id == "design":
             s = build_slice(SliceRequest("architect"), docs, self.store.read_handoff("requirements"), budget)
-            return "Architect", "Write design.md, tasks.md and the design handoff.", s.text, (), "design"
+            text = s.text + "\n\n" + architect_advice(requested_stack(self.idea))
+            return "Architect", "Write design.md, tasks.md and the design handoff.", text, (), "design"
         if node_id == "testing:author":
             s = build_slice(SliceRequest("tester"), docs, self.store.read_handoff("design"), budget)
             return "Tester", "Write the tests under tests/, tests.md and the testing handoff.", s.text, (), "testing"
@@ -521,7 +536,8 @@ class FactoryRunner:
                 return self.workspace.resolve(path).is_file()
             except Exception:  # noqa: BLE001
                 return False
-        return ValidationContext(sizes, counts, skipped, done, self.fs.max_tasks, exists, tuple(self._gaps(docs)))
+        return ValidationContext(sizes, counts, skipped, done, self.fs.max_tasks, exists, tuple(self._gaps(docs)),
+                                 requested_stack(self.idea))
 
     def _change_count(self, node_id: str) -> int:
         try:
@@ -747,8 +763,9 @@ class FactoryRunner:
     def _command(self) -> str:
         doc = self.store.parse("tests.md")
         front = doc.front.get("test_command") if doc else None
-        value = self.fs.test_command or (front if isinstance(front, str) else None)
-        cmd, warns = resolve_test_command(value, self.fs.test_command_prefixes)
+        designed = parse_commands(self.store.parse("design.md"))[0].get("test_command")
+        value = self.fs.test_command or designed or (front if isinstance(front, str) else None)
+        cmd, warns = resolve_test_command(value, allowed_prefixes(self.fs.test_command_prefixes))
         for w in warns:
             self.bus.publish("warning", message=w, stage="testing")
         return cmd
@@ -757,6 +774,11 @@ class FactoryRunner:
         if self.test_executor is not None:
             return self.test_executor()
         cmd = self._command()
+        needed = tool_needed(cmd)
+        if needed and shutil.which(needed) is None:
+            note = f"skipped: {needed} is not installed, so '{cmd}' was not run"
+            self.bus.publish("warning", message=note, stage="testing")
+            return TestRun(True, None, note, command=cmd, skipped=True)
         if "-m pytest" in cmd:
             try:
                 ok = subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True, timeout=10).returncode == 0
@@ -770,13 +792,14 @@ class FactoryRunner:
         allowed, message = gate.check(tool, {"command": cmd, "reason": "run the project tests"})
         if not allowed:
             raise TestInfraError("shell is denied; tests cannot run" if "denied" in message else message)
-        res = tool.run({"command": cmd}, ToolContext(self.workspace, self.base, cancel=self.cancel))
+        res = tool.run({"command": cmd}, ToolContext(self.workspace, _with_timeout(self.base, self.test_timeout_s),
+                                                     cancel=self.cancel))
         if res.content == "ERROR: cancelled":
             raise TestInfraError("cancelled")
         m = re.match(r"exit_code: (-?\d+)", res.content)
         code = int(m.group(1)) if m and res.ok else None
         out = truncate_output(res.content, self.fs.debug_output_chars)
-        counts = parse_pytest_summary(res.content)
+        counts = parse_node_summary(res.content) if needed else parse_pytest_summary(res.content)
         passed_n, failed_n = (counts[0], counts[1] + counts[2]) if counts else (None, None)
         total = (counts[0] + counts[1] + counts[2]) if counts else None
         return TestRun(code == 0, code, out, total, failed_n, passed_n, cmd)

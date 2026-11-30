@@ -20,6 +20,11 @@ def parse_pytest_summary(output: str) -> tuple[int, int, int] | None:
     return None
 
 
+def parse_node_summary(output: str) -> tuple[int, int, int] | None:
+    """Return (passed, failed, 0) from the `# pass N` / `# fail N` lines of `node --test`, or None."""
+    p = re.findall(r"(?m)^\s*(?:ℹ|#)\s*pass\s+(\d+)\s*$", output)
+    f = re.findall(r"(?m)^\s*(?:ℹ|#)\s*fail\s+(\d+)\s*$", output)
+    return (int(p[-1]), int(f[-1]), 0) if p and f else None
 @dataclass
 class RunSummary:
     """Machine-readable result of one factory run."""

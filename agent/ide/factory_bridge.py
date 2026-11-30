@@ -8,6 +8,7 @@ from agent.config import ConfigError
 from agent.factory.agents import litellm_provider_factory
 from agent.factory.config import resolve_api_key, resolve_role_model
 from agent.factory.roles import ROLES
+from agent.factory.stacks import apply_stack
 from agent.factory.runner import FactoryRunner, RunHandle
 from agent.factory.store import UserTouched
 from agent.ide import runs
@@ -48,7 +49,7 @@ class FactoryService:
         if len(idea) > MAX_IDEA:
             raise ValueError(f"the idea is too long (limit {MAX_IDEA} characters)")
         if stack != "auto" and resume is None:
-            idea = f"{idea}\n\nTarget stack: {stack}. Design, code and test for this stack."
+            idea = apply_stack(idea, stack)
         if resume is not None:
             runs.run_dir(self.svc.server.config.workspace, resume)
         if not self.svc.activity.acquire(blocking=False):

@@ -43,6 +43,12 @@ def count_words(text: str) -> dict[str, int]: ...
 covers: [REQ-2]
 interfaces: none
 Formats the counts.
+## Run commands
+```
+stack: python-cli
+test_command: python -m pytest -q
+run_command: python -m textstats --help
+```
 """
 
 TASKS = """---

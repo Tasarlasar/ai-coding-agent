@@ -293,7 +293,7 @@ class RunStore:
             return "none" if v is None else str(v)
         text = (f"---\nid: tests-last\nstage: testing\nauthor: runtime\nstatus: final\n"
                 f"exit_code: {n(run.exit_code)}\npassed: {n(run.passed_n)}\nfailed: {n(run.failed_n)}\n"
-                f"total: {n(run.total)}\nok: {'yes' if run.passed else 'no'}\ncommand: {run.command}\n---\n{run.output}\n")
+                f"total: {n(run.total)}\nskipped: {'yes' if run.skipped else 'no'}\nok: {'yes' if run.passed else 'no'}\ncommand: {run.command}\n---\n{run.output}\n")
         self.write_runtime("tests-last.md", text)
         self.last_test_run = run
 
@@ -319,7 +319,7 @@ class RunStore:
             return int(v) if isinstance(v, str) and v.lstrip("-").isdigit() else None
         body = text.split("\n---\n", 1)[-1] if "\n---\n" in text else ""
         run = TestRun(f.get("ok") == "yes", i("exit_code"), body.strip("\n"), i("total"), i("failed"),
-                      i("passed"), str(f.get("command", "")))
+                      i("passed"), str(f.get("command", "")), f.get("skipped") == "yes")
         self.last_test_run = run
         return run
 

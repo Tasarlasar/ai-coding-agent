@@ -65,6 +65,13 @@ covers: [REQ-3]
 interfaces: see below
 Reads a file, counts, renders and prints.
 {_CLI_SIG}
+## Run commands
+```
+stack: python-cli
+test_command: python -m pytest -q
+run_command: python -m textstats --help
+lint_command: ruff check .
+```
 """
 
 

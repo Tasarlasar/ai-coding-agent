@@ -10,6 +10,7 @@ from typing import Callable
 
 from agent import config
 from agent.config import ConfigError
+from agent.factory.stacks import STACK_CHOICES, apply_stack
 from agent.factory.config import (command_problem, DEFAULT_PREFIXES, load_factory_settings,
                                   resolve_api_key, resolve_role_model)
 from agent.factory.roles import ROLES
@@ -33,6 +34,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--yes-checkpoints", action="store_true", help="approve every checkpoint automatically")
     p.add_argument("--resume", metavar="RUN_ID", help="continue an earlier run")
     p.add_argument("--git-commits", action="store_true", help="commit each finished task in the workspace repository")
+    p.add_argument("--stack", choices=STACK_CHOICES, default="auto",
+                   help="target stack; auto lets the Architect choose and record it in design.md")
     p.add_argument("--test-command", help="command that runs the tests, e.g. 'pytest -q'")
     p.add_argument("--grant", help="comma list of write,edit,shell to allow for this run without asking")
     p.add_argument("--no-color", action="store_true", help="accepted for compatibility; output is plain text")
@@ -104,6 +107,8 @@ def main(argv: list[str], *, input_fn: Callable[[str], str] = input, out: Callab
     if args.resume is None and not idea:
         out("an idea is required: agent factory \"<what to build>\" --workspace DIR")
         return 2
+    if args.resume is None:
+        idea = apply_stack(idea, args.stack)
     if len(idea) > MAX_IDEA:
         out(f"the idea is too long ({len(idea)} characters, limit {MAX_IDEA})")
         return 2
