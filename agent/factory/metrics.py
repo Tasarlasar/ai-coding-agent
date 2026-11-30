@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def parse_pytest_summary(output: str) -> tuple[int, int, int] | None:
@@ -25,6 +25,29 @@ def parse_node_summary(output: str) -> tuple[int, int, int] | None:
     p = re.findall(r"(?m)^\s*(?:ℹ|#)\s*pass\s+(\d+)\s*$", output)
     f = re.findall(r"(?m)^\s*(?:ℹ|#)\s*fail\s+(\d+)\s*$", output)
     return (int(p[-1]), int(f[-1]), 0) if p and f else None
+def parallel_stats(spans: list[tuple[float, float]]) -> dict[str, float]:
+    """Concurrency of node intervals: max overlap, busy seconds, sum of node seconds and seconds with 2+ running."""
+    events = sorted([(a, 1) for a, b in spans if b >= a] + [(b, -1) for a, b in spans if b >= a],
+                    key=lambda e: (e[0], e[1]))  # ends before starts at equal times
+    busy = weighted = overlap = 0.0
+    cur = peak = 0
+    last = events[0][0] if events else 0.0
+    for t, d in events:
+        dt = t - last
+        if cur > 0:
+            busy += dt
+            weighted += dt * cur
+            if cur > 1:
+                overlap += dt
+        cur += d
+        peak = max(peak, cur)
+        last = t
+    return {"max": float(peak), "busy": busy, "weighted": weighted, "overlap": overlap}
+def merge_parallel(a: dict, b: dict) -> dict[str, float]:
+    """Add two parallel_stats results (a resumed run keeps its earlier segments)."""
+    out = {k: float(a.get(k, 0)) + float(b.get(k, 0)) for k in ("busy", "weighted", "overlap")}
+    out["max"] = max(float(a.get("max", 0)), float(b.get("max", 0)))
+    return out
 @dataclass
 class RunSummary:
     """Machine-readable result of one factory run."""
@@ -58,6 +81,15 @@ class RunSummary:
     changes: list = field(default_factory=list)
     stages: list = field(default_factory=list)
     token_budgets: dict = field(default_factory=dict)
+    time_split: dict = field(default_factory=dict)
+    stage_retries: dict = field(default_factory=dict)
+    parallelism: dict = field(default_factory=dict)
+    def parallel_view(self) -> dict:
+        """max_observed, avg concurrency while busy, and seconds with two or more nodes running."""
+        p = self.parallelism or {}
+        busy = p.get("busy", 0.0)
+        return {"max_observed": int(p.get("max", 0)), "avg": round(p["weighted"] / busy, 2) if busy else 0.0,
+                "overlap_seconds": round(p.get("overlap", 0.0), 3)}
 
     def to_dict(self) -> dict:
         """Return the summary.json structure."""
@@ -78,6 +110,9 @@ class RunSummary:
             "unresolved_unknowns": self.unresolved_unknowns, "resumed": self.resumed,
             "scope_violations": self.scope_violations, "changes": self.changes,
             "stages": self.stages, "token_budgets": self.token_budgets,
+            "schema": SCHEMA_VERSION,
+            "time": {"wall": round(self.wall_seconds, 3), **self.time_split},
+            "per_stage_retries": self.stage_retries, "parallelism": self.parallel_view(),
         }
 
     def render_md(self) -> str:
@@ -89,6 +124,9 @@ class RunSummary:
                 ("model calls", self.calls_total), ("tokens", n(self.tokens_total)),
                 ("retries", self.retries_total), ("debug rounds", f"{self.debug_rounds}/{self.debug_max_rounds}"),
                 ("test pass rate", "unknown" if rate is None else f"{rate:.0%}"),
+                ("model wait seconds", self.time_split.get("model_wait", 0.0)),
+                ("queue seconds", self.time_split.get("queue", 0.0)),
+                ("parallel (max / avg / overlap s)", "{max_observed} / {avg} / {overlap_seconds}".format(**self.parallel_view())),
                 ("scope violations", self.scope_violations),
                 ("unresolved UNKNOWNs", len(self.unresolved_unknowns))]
         lines = [f"# Run {self.run_id}", "", f"Idea: {self.idea}", "", "| metric | value |", "|---|---|"]

@@ -27,7 +27,7 @@ def test_sums_and_null_tokens():
     assert d["tokens"]["complete"] is False and d["calls"]["total"] == 3
     assert sum(d["calls"]["per_role"].values()) == d["calls"]["total"]
     assert d["tests"]["pass_rate"] == 1.0 and d["retries"]["total"] == 1
-    assert d["schema_version"] == 1 and "n/a" in s.render_md()
+    assert d["schema_version"] == 2 and "n/a" in s.render_md()
 
 
 def test_all_null_tokens_and_unparseable_pass_rate():

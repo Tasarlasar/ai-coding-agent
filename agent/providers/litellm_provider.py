@@ -10,22 +10,37 @@ from agent import secrets
 from agent.providers import ProviderError, Response, ToolCall
 
 
+def _retry_after(exc: Exception) -> float | None:
+    """Seconds from a Retry-After header or attribute (numeric form only), else None."""
+    raw = getattr(exc, "retry_after", None)
+    if raw is None:
+        headers = getattr(getattr(exc, "response", None), "headers", None)
+        try:
+            raw = headers.get("retry-after") if headers is not None else None
+        except Exception:  # noqa: BLE001
+            raw = None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if val >= 0 else None
 def map_exception(exc: Exception, model: str) -> ProviderError:
     """Map a litellm exception to a fixed one-line message. str(exc) is never used."""
     ex = litellm
     table = (
-        (("AuthenticationError", "PermissionDeniedError"), f"auth failed for model {model}", False),
-        (("RateLimitError",), f"rate limited by provider for model {model}", True),
-        (("ContextWindowExceededError",), f"context window exceeded for model {model}", False),
-        (("Timeout",), f"provider timed out for model {model}", True),
-        (("APIConnectionError", "ServiceUnavailableError"), f"could not reach provider for model {model}", True),
-        (("InternalServerError",), f"provider server error for model {model}", True),
-        (("BadRequestError", "NotFoundError"), f"provider rejected the request for model {model}", False),
+        (("AuthenticationError", "PermissionDeniedError"), f"auth failed for model {model}", False, "provider_auth"),
+        (("RateLimitError",), f"rate limited by provider for model {model}", True, "provider_rate_limited"),
+        (("ContextWindowExceededError",), f"context window exceeded for model {model}", False, None),
+        (("Timeout",), f"provider timed out for model {model}", True, "provider_timeout"),
+        (("APIConnectionError", "ServiceUnavailableError"), f"could not reach provider for model {model}", True,
+         "provider_unreachable"),
+        (("InternalServerError",), f"provider server error for model {model}", True, "provider_unreachable"),
+        (("BadRequestError", "NotFoundError"), f"provider rejected the request for model {model}", False, None),
     )
-    for names, message, retryable in table:
+    for names, message, retryable, code in table:
         classes = tuple(getattr(ex, n) for n in names if hasattr(ex, n))
         if classes and isinstance(exc, classes):
-            return ProviderError(message, retryable=retryable)
+            return ProviderError(message, retryable=retryable, code=code, retry_after=_retry_after(exc))
     return ProviderError(f"provider error ({type(exc).__name__}) for model {model}")
 
 
@@ -51,7 +66,7 @@ class LiteLLMProvider:
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed message
             err = map_exception(exc, self.model)
             msg = secrets.scrub(str(err), secrets.secret_values(os.environ, self.api_key))
-            raise ProviderError(msg, retryable=err.retryable) from None
+            raise ProviderError(msg, retryable=err.retryable, code=err.code, retry_after=err.retry_after) from None
         return self._parse(raw)
 
     @staticmethod

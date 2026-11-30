@@ -49,7 +49,7 @@ The stage order is declared in the factory config and never decided by an agent:
 
 Threads rather than asyncio: the agent loop, LiteLLM and the shell tool are synchronous, so asyncio would wrap each in a thread anyway. Calls are I/O bound, and the cap is 3. Cost: cancellation is cooperative, so a model call already in flight finishes first (the LiteLLM timeout is 120 s).
 
-Other parallel safeguards: a global limiter on in-flight model calls, exponential backoff with jitter for retryable provider errors (base 2 s, cap 30 s, 3 retries), a lock around git commits (`gitlock.py`, opt in with `--git-commits`), and cooperative cancellation (Ctrl-C or stage failure sets one flag that the loop, the provider wrapper, backoff sleeps and the shell tool all check). A failed task skips only its dependents; siblings finish, then the stage fails and everything else stops.
+Other parallel safeguards: a global limiter on in-flight model calls, exponential backoff with jitter for retryable provider errors (base 2 s, cap 30 s, 5 retries, `Retry-After` honored, optional `min_call_interval_s`), a lock around git commits (`gitlock.py`, opt in with `--git-commits`), and cooperative cancellation (Ctrl-C or stage failure sets one flag that the loop, the provider wrapper, backoff sleeps and the shell tool all check). A failed task skips only its dependents; siblings finish, then the stage fails and everything else stops.
 
 ## Roles and enforcement
 

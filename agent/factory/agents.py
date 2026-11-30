@@ -13,6 +13,7 @@ from agent.config import Settings
 from agent.context import ContextManager
 from agent.factory.config import (FactorySettings, ModelSpec, resolve_api_key, resolve_role_model,
                                   role_settings)
+from agent.factory import errors
 from agent.factory.provider_wrap import MeteredProvider
 from agent.factory.recorder import MetricsRecorder
 from agent.factory.retry import Clock, RetryPolicy
@@ -54,6 +55,7 @@ class RunContext:
     limiter: threading.BoundedSemaphore
     max_steps_explicit: bool = False
     stub: bool = False
+    spacer: object = None  # CallSpacer shared by all agents of the run
     # optional (tools, role, node_id, run_id) -> tools; the IDE uses it to capture write/edit before/after text
     tool_wrapper: Callable[[dict, str, str, str], dict] | None = None
     rng: random.Random = field(default_factory=random.Random)
@@ -119,7 +121,7 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
     provider = MeteredProvider(
         inner, role, node_id, spec.model, rc.limiter,
         RetryPolicy(rc.fs.backoff_retries, rc.fs.backoff_base_s, rc.fs.backoff_max_s),
-        rc.clock, rc.rng, rc.recorder, rc.bus, rc.cancel, budget)
+        rc.clock, rc.rng, rc.recorder, rc.bus, rc.cancel, budget, rc.spacer, stage)
     patterns = spec_role.scopes(ScopeContext(rc.store.run_id, tuple(owns), stage))
     scope = ScopeChecker(role, patterns, rc.bus, node_id)
     prefix = f"[{role} {node_id}] "
@@ -170,7 +172,10 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
     if result.outcome == "cancelled" or rc.cancel.is_set():
         return AgentOutcome(False, "cancelled", "cancelled")
     if provider.budget_hit:
-        return AgentOutcome(False, "token_budget", provider.budget_hit)
+        return AgentOutcome(False, "token_budget", f"token_budget: {provider.budget_hit}")
     reasons = {"provider_error": "provider error", "step_limit": f"stopped after {settings.max_steps} steps",
                "internal_error": "internal error"}
-    return AgentOutcome(False, result.outcome, reasons.get(result.outcome, result.outcome))
+    reason = reasons.get(result.outcome, result.outcome)
+    code = getattr(provider.last_error, "code", None)
+    coded = errors.from_outcome(result.outcome, reason, code)
+    return AgentOutcome(False, result.outcome, coded or reason)

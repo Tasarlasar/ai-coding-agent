@@ -39,6 +39,12 @@ def render_report(summary: Mapping[str, Any], warnings: Sequence[str] = (), fail
              f"tokens: {n(summary['tokens']['total'])}   retries: {summary['retries']['total']}",
              f"  debug rounds: {summary['debug']['rounds']}/{summary['debug']['max_rounds']}   "
              f"test pass rate: {'unknown' if rate is None else format(rate, '.0%')}"]
+    par, tm = summary.get("parallelism"), summary.get("time")
+    if par and tm:
+        lines.append(f"  model wait: {tm.get('model_wait', 0)}s   queue: {tm.get('queue', 0)}s   parallel: max "
+                     f"{par['max_observed']}, avg {par['avg']}, overlap {par['overlap_seconds']}s")
+    if summary.get("per_stage_retries"):
+        lines.append("  retries by stage: " + ", ".join(f"{k} {v}" for k, v in summary["per_stage_retries"].items()))
     if summary.get("stage_seconds"):
         lines.append("  stages: " + ", ".join(f"{k} {v}s" for k, v in summary["stage_seconds"].items()))
     lines.append("  per role:")
@@ -59,6 +65,8 @@ def render_report(summary: Mapping[str, Any], warnings: Sequence[str] = (), fail
         lines.append(f"  warning: {w}")
     if failing_output:
         lines += ["  failing output:", *("    " + ln for ln in failing_output.splitlines()[-40:])]
+    if summary.get("outcome") != "passed":
+        lines.append(f"  resume with: agent factory --resume {summary['run_id']}")
     if run_dir:
         lines.append(f"  run directory: {run_dir}")
     return "\n".join(lines)

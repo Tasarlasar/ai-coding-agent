@@ -25,9 +25,12 @@ class Response:
 class ProviderError(Exception):
     """One-line, already scrubbed message. `retryable` marks transient failures."""
 
-    def __init__(self, message: str = "", retryable: bool = False):
+    def __init__(self, message: str = "", retryable: bool = False, code: str | None = None,
+                 retry_after: float | None = None):
         super().__init__(message)
         self.retryable = retryable
+        self.code = code  # stable error code, e.g. provider_rate_limited
+        self.retry_after = retry_after  # seconds the server asked us to wait, when known
 
 
 class Provider(Protocol):

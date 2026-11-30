@@ -21,7 +21,9 @@ from agent.context import truncate_output
 from agent.factory.agents import (AgentOutcome, ProviderFactory, RunContext, change_log_path,
                                   run_role_agent)
 from agent.factory.checkpoints import CheckpointController
+from agent.factory import errors
 from agent.factory.clock import SystemClock
+from agent.factory.provider_wrap import CallSpacer
 from agent.factory.config import FactorySettings, resolve_role_model, resolve_test_command
 from agent.factory import delivery, iterate
 from agent.factory.debug_loop import DebugLoop, debug_scope
@@ -191,6 +193,7 @@ class FactoryRunner:
                              self.cancel, self.clock, self.confirm, self.session_allow,
                              threading.BoundedSemaphore(fs.concurrency), max_steps_explicit, stub,
                              tool_wrapper=tool_wrapper)
+        self.rc.spacer = CallSpacer(fs.min_call_interval_s, self.clock)
         self.warnings: list[str] = list(config_warnings or [])
         self.result: RunResult | None = None
         self._lock = threading.RLock()
@@ -278,7 +281,7 @@ class FactoryRunner:
         except SchedulerStuck as exc:
             error = f"scheduler stuck: {exc}"
         except Exception as exc:  # noqa: BLE001
-            error = secrets.scrub(f"{type(exc).__name__}: {exc}"[:300], self._secret_values)
+            error = errors.clean(f"{type(exc).__name__}: {exc}", self._secret_values)
         try:
             self._finish(outcome, error)
         except Exception as exc:  # noqa: BLE001
@@ -457,6 +460,12 @@ class FactoryRunner:
 
     # ---- node dispatch ----
     def _work(self, node: Node) -> NodeResult:
+        began = time.monotonic()
+        try:
+            return self._work_node(node)
+        finally:
+            self.recorder.record_span(began, time.monotonic())
+    def _work_node(self, node: Node) -> NodeResult:
         stage = node.stage
         with self._lock:
             first = stage not in self._windows

@@ -112,7 +112,8 @@ class FactorySettings:
     snapshot_max_seconds: float = 10.0
     slice_max_chars: int = 12000
     debug_output_chars: int = 4000
-    backoff_retries: int = 3
+    backoff_retries: int = 5
+    min_call_interval_s: float = 0.0
     backoff_base_s: float = 2.0
     backoff_max_s: float = 30.0
     roles: Mapping = field(default_factory=dict)
@@ -169,6 +170,7 @@ CHECKS = {
     "git_commits": lambda v: isinstance(v, bool),
     "snapshot_max_files": lambda v: _int(v, 100, 1_000_000),
     "snapshot_max_seconds": lambda v: _num(v, 1, 300),
+    "min_call_interval_s": lambda v: _num(v, 0, 30),
     "slice_max_chars": lambda v: _int(v, 1000, 200000),
     "debug_output_chars": lambda v: _int(v, 200, 100000),
     "checkpoints": _checkpoints_ok,
@@ -207,11 +209,11 @@ def _clean(data: dict, scope: str, path: Path, warnings: list[str]) -> dict:
             else:
                 warnings.append(f"factory config {path}: invalid value for '{key}'; ignored")
         elif key == "backoff":
-            ok = (isinstance(value, dict) and _int(value.get("retries", 3), 0, 6)
+            ok = (isinstance(value, dict) and _int(value.get("retries", 5), 0, 6)
                   and _num(value.get("base_s", 2), 0.1, 30) and _num(value.get("max_s", 30), 1, 300)
                   and value.get("max_s", 30) >= value.get("base_s", 2))
             if ok:
-                out["backoff_retries"] = value.get("retries", 3)
+                out["backoff_retries"] = value.get("retries", 5)
                 out["backoff_base_s"] = float(value.get("base_s", 2))
                 out["backoff_max_s"] = float(value.get("max_s", 30))
             else:
