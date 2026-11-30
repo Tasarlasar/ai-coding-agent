@@ -225,6 +225,86 @@ verdict: accepted
 ## Gaps
 none
 """
+# ---- iterate mode: the change request "add a --top N option" on top of the base project ----
+ITERATE_CR_TEXT = "Add a --top N option so the report shows only the N most frequent words"
+def _cr_n(cr: str) -> int:
+    return int(cr.split("-")[1])
+def _rev(cr: str) -> str:
+    """Text that differs for every change request after the first, so each one really changes REQ-3."""
+    return "" if cr == "CR-1" else f" (revised by {cr})"
+def iterate_spec(cr: str) -> str:
+    """spec.md after the change request: REQ-3 changed, REQ-4 new, REQ-1 and REQ-2 untouched."""
+    old = ("### REQ-3: Command line\npriority: should\n"
+           "acceptance: python -m textstats FILE prints the report and returns exit code 0\n")
+    assert old in SPEC
+    new = ("### REQ-3: Command line\npriority: should\n"
+           f"acceptance: python -m textstats FILE [--top N] prints the report and returns exit code 0{_rev(cr)}\ncr: [{cr}]\n"
+           "### REQ-4: Limit the report\npriority: should\n"
+           "acceptance: with --top N only the N most frequent words are printed\ncr: [CR-1]\n")
+    return SPEC.replace(old, new)
+def iterate_design(cr: str) -> str:
+    """design.md after the change request: only DES-3 changes."""
+    base = design_md(False)
+    old = "### DES-3: Command line entry\ncovers: [REQ-3]\ninterfaces: see below\nReads a file, counts, renders and prints.\n"
+    assert old in base
+    new = ("### DES-3: Command line entry\ncovers: [REQ-3, REQ-4]\ninterfaces: see below\n"
+           f"cr: [{cr}]\nReads a file, counts, renders and prints; --top N limits the rows.\n")
+    return base.replace(old, new)
+def iterate_tasks(cr: str) -> str:
+    """tasks.md after the change request: only TASK-3 changes."""
+    old = ("### TASK-3: Command line module\nimplements: [DES-3]\nreqs: [REQ-3]\n")
+    assert old in TASKS
+    return TASKS.replace(old, f"### TASK-3: Command line module with --top\nimplements: [DES-3]\nreqs: [REQ-3, REQ-4]\ncr: [{cr}]\n")
+CLI_TOP_PY = '''"""Command line entry point."""
+import sys
+from textstats.counter import count_words
+from textstats.report import render_report
+def main(argv: list[str] | None = None) -> int:
+    """Print the word report for the file named in argv, limited by --top N."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    top = None
+    if "--top" in args:
+        i = args.index("--top")
+        try:
+            top = int(args[i + 1])
+        except (IndexError, ValueError):
+            print("--top needs a number")
+            return 2
+        del args[i:i + 2]
+    if len(args) != 1:
+        print("usage: python -m textstats FILE [--top N]")
+        return 2
+    with open(args[0], encoding="utf-8") as f:
+        lines = render_report(count_words(f.read())).splitlines()
+    print("\\n".join(lines[:top] if top else lines))
+    return 0
+'''
+TEST_CLI_TOP = '''from textstats.cli import main
+def test_top_limits_rows(tmp_path, capsys):
+    f = tmp_path / "in.txt"
+    f.write_text("go go stop wait")
+    assert main([str(f), "--top", "1"]) == 0
+    assert capsys.readouterr().out.strip().splitlines() == ["go             2"]
+'''
+def iterate_tests(cr: str) -> str:
+    """tests.md after the change request: TEST-1 and TEST-2 untouched, TEST-3 changed, TEST-4 new."""
+    base = TESTS_MD
+    old = "### TEST-3: Command line\nverifies: [REQ-3]\nfile: tests/test_cli.py\n"
+    assert old in base
+    return base.replace(old, f"### TEST-3: Command line\nverifies: [REQ-3]\nfile: tests/test_cli.py\ncr: [{cr}]\n"
+                        "### TEST-4: Top option\nverifies: [REQ-4]\nfile: tests/test_cli_top.py\ncr: [CR-1]\n")
+def iterate_docs(cr: str) -> str:
+    """docs.md after the change request: DOC-1 describes DES-3 and is regenerated."""
+    return DOCS_MD.replace("file: docs/usage.md\n", f"file: docs/usage.md\ncr: [{cr}]\n")
+USAGE_TOP_MD = ("# textstats usage\n\nRun `python -m textstats FILE [--top N]` to print word counts, most frequent first. "
+                "`--top N` keeps only the N most frequent words.\n")
+def release_keep_md(cr: str) -> str:
+    """release.md of the earlier iterations (the runtime adds the entry of the current one)."""
+    out = RELEASE_MD
+    for k in range(2, _cr_n(cr) + 1):
+        out += (f"### REV-{k}: Release 0.{k}.0\nversion: 0.{k}.0\ntag: v0.{k}.0\n"
+                "files: [CHANGELOG.md, VERSION]\n")
+    return out
 def handoff(stage: str, author: str, text: str) -> str:
     """Handoff artifact text written by a stage author."""
     return _fm(f"handoff-{stage}", stage, author) + f"## Summary\n{text}\n"
@@ -272,11 +352,12 @@ class StubProviderFactory:
 
     def __init__(self, overrides: Mapping[tuple, list[Response]] | None = None,
                  before_call: Callable[[str, str], None] | None = None, latency_s: float = 0.0,
-                 bad_design_first: bool = True) -> None:
+                 bad_design_first: bool = True, iterate_cr: str | None = None) -> None:
         self.overrides = dict(overrides or {})
         self.before_call = before_call
         self.latency_s = latency_s
         self.bad_design_first = bad_design_first
+        self.iterate_cr = iterate_cr  # "CR-n": scripts of a change request run instead of the first build
         self.created: list[AgentCall] = []
         self.providers: list[FakeProvider] = []
 
@@ -295,15 +376,47 @@ class StubProviderFactory:
         return _Hooked(fake, call, self.before_call, self.latency_s) if (
             self.before_call or self.latency_s) else fake
 
+    def _iterate_script(self, call: AgentCall, run: str, cr: str) -> list[Response] | None:
+        """Scripts of the change request; None means the role behaves as in the first build."""
+        role, node = call.role, call.node_id
+        if role == "Analyst":
+            return script((run + "spec.md", iterate_spec(cr), f"update the specification for {cr}"),
+                          (run + "handoffs/requirements.md", handoff("requirements", "Analyst", f"{cr}: REQ-3 changed, REQ-4 added."), "handoff"))
+        if role == "Architect":
+            return script((run + "design.md", iterate_design(cr), f"update the design for {cr}"),
+                          (run + "tasks.md", iterate_tasks(cr), f"update TASK-3 for {cr}"),
+                          (run + "handoffs/design.md", handoff("design", "Architect", f"{cr}: DES-3 and TASK-3 changed."), "handoff"))
+        if role == "Developer":
+            if node == "TASK-3":
+                return script(("textstats/cli.py", CLI_TOP_PY, f"add --top for {cr}"))
+            return script((f"textstats/never_{node}.py", "x = 1\n", "unaffected task ran"))
+        if role == "Tester":
+            return script(("tests/test_cli_top.py", TEST_CLI_TOP, "tests for REQ-4"),
+                          (run + "tests.md", iterate_tests(cr), "update the test index"),
+                          (run + "handoffs/testing.md", handoff("testing", "Tester", "TEST-3 changed, TEST-4 added."), "handoff"))
+        if role == "Writer":
+            if node == "documentation:draft":
+                return script(("docs/usage.md", USAGE_TOP_MD, "draft usage"))
+            return script(("docs/usage.md", USAGE_TOP_MD, "final usage"), (run + "docs.md", iterate_docs(cr), "doc index"),
+                          (run + "handoffs/documentation.md", handoff("documentation", "Writer", "usage guide covers --top."), "handoff"))
+        if role == "DevOps":
+            return script(("RELEASE_NOTES.md", f"# Release notes\n\n{cr}: --top option (REQ-3, REQ-4)\n", "release notes"),
+                          (run + "release.md", release_keep_md(cr), "release record"))
+        return None
     def default_script(self, call: AgentCall) -> list[Response]:
         """The scripted behaviour of each role for the text statistics project."""
         run = f".factory/runs/{call.run_id}/"
         role, node = call.role, call.node_id
+        cr = self.iterate_cr
+        if cr:
+            scripted = self._iterate_script(call, run, cr)
+            if scripted is not None:
+                return scripted
         if role == "Analyst":
             return script((run + "spec.md", SPEC, "write the specification"),
                           (run + "handoffs/requirements.md", handoff("requirements", "Analyst", "3 requirements: count, report, CLI."), "handoff"))
         if role == "Architect":
-            bad = self.bad_design_first and call.author_run == 1
+            bad = self.bad_design_first and call.author_run == 1 and not self.iterate_cr
             return script((run + "design.md", design_md(bad), "write the design"),
                           (run + "tasks.md", TASKS, "split into tasks"),
                           (run + "handoffs/design.md", handoff("design", "Architect", "3 modules, 3 tasks."), "handoff"))

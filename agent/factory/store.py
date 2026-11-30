@@ -25,7 +25,8 @@ FIXED_OWNERS = {"spec.md": "Analyst", "design.md": "Architect", "tasks.md": "Arc
                 "tests.md": "Tester", "docs.md": "Writer", "code-review.md": "Reviewer",
                 "security.md": "SecurityAuditor", "release.md": "DevOps", "acceptance.md": "Integrator"}
 EXTRAS_KEYS = ("revisions", "corrections", "author_runs", "debug_rounds", "pending_checkpoint",
-               "last_test_exit", "last_test_pass_rate", "metrics", "state", "segments", "approved", "reviewed")
+               "last_test_exit", "last_test_pass_rate", "metrics", "state", "segments", "approved", "reviewed",
+               "iterate_of", "cr")
 MERGED_KEYS = ("revisions", "corrections", "author_runs", "reviewed")
 
 

@@ -13,6 +13,7 @@ from agent.config import ConfigError
 from agent.factory.stacks import STACK_CHOICES, apply_stack
 from agent.factory.config import (command_problem, DEFAULT_PREFIXES, load_factory_settings,
                                   resolve_api_key, resolve_role_model)
+from agent.factory import iterate
 from agent.factory.roles import ROLES
 from agent.factory.runner import FactoryRunner
 from agent.factory.store import valid_run_id
@@ -23,7 +24,9 @@ STUB_GRANT = {"write", "edit", "shell"}
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agent factory", description="Run the agentic software factory")
-    p.add_argument("idea", nargs="?", help="what to build (1-4000 characters)")
+    p.add_argument("idea", nargs="?", help="what to build (1-4000 characters); after `iterate`, the change request")
+    p.add_argument("--run", metavar="RUN_ID", help="iterate: base run (default: the latest finished run)")
+    p.add_argument("--force-base", action="store_true", help="iterate: allow a base run that did not finish")
     p.add_argument("--workspace", help="workspace directory the agents may work in")
     p.add_argument("--model", help="default model for every role")
     p.add_argument("--api-base", help="OpenAI-compatible endpoint, e.g. http://localhost:8000/v1")
@@ -99,15 +102,20 @@ def _checkpoint_prompt(runner, ev, input_fn, out) -> None:
 def main(argv: list[str], *, input_fn: Callable[[str], str] = input, out: Callable[[str], None] = print,
          exit_fn: Callable[[int], None] = os._exit, provider_factory=None) -> int:
     """Entry point of the factory command. Returns the process exit code."""
+    iterating = argv[:1] == ["iterate"]  # `agent factory iterate "<change request>"`
     try:
-        args = _parser().parse_args(argv)
+        args = _parser().parse_args(argv[1:] if iterating else argv)
     except SystemExit as exc:
         return int(exc.code or 0)
     idea = (args.idea or "").strip()
-    if args.resume is None and not idea:
-        out("an idea is required: agent factory \"<what to build>\" --workspace DIR")
+    if iterating and args.resume is not None:
+        out("iterate starts a new run; to continue an interrupted iteration use: agent factory --resume RUN_ID")
         return 2
-    if args.resume is None:
+    if args.resume is None and not idea:
+        out("a change request is required: agent factory iterate \"<what to change>\" --workspace DIR" if iterating
+            else "an idea is required: agent factory \"<what to build>\" --workspace DIR")
+        return 2
+    if args.resume is None and not iterating:
         idea = apply_stack(idea, args.stack)
     if len(idea) > MAX_IDEA:
         out(f"the idea is too long ({len(idea)} characters, limit {MAX_IDEA})")
@@ -131,6 +139,12 @@ def main(argv: list[str], *, input_fn: Callable[[str], str] = input, out: Callab
     if args.resume and not (workspace.root / ".factory" / "runs" / args.resume).is_dir():
         out("no such run")
         return 2
+    base_run = None
+    if iterating:
+        base_run, problem = iterate.pick_base(workspace.root, args.run, args.force_base)
+        if problem:
+            out(problem)
+            return 2
     overrides = {k: v for k, v in (("model", args.model), ("api_base", args.api_base),
                                    ("max_steps", args.max_steps)) if v is not None}
     if args.stub and "model" not in overrides:
@@ -150,7 +164,7 @@ def main(argv: list[str], *, input_fn: Callable[[str], str] = input, out: Callab
         factory = provider_factory
         if factory is None:
             from agent.factory.stub_scripts import StubProviderFactory
-            factory = StubProviderFactory()
+            factory = StubProviderFactory(iterate_cr=iterate.peek_next_cr(workspace.root) if iterating else None)
     else:
         from agent.factory.agents import litellm_provider_factory
         from agent.providers.litellm_provider import LiteLLMProvider
@@ -187,7 +201,8 @@ def main(argv: list[str], *, input_fn: Callable[[str], str] = input, out: Callab
         return {"y": "yes", "yes": "yes", "a": "always", "always": "always"}.get(ans, "no")
 
     try:
-        runner = FactoryRunner(workspace, base, fs, factory, idea, resume=args.resume, confirm=confirm,
+        runner = FactoryRunner(workspace, base, fs, factory, "" if iterating else idea, resume=args.resume,
+                               iterate_of=base_run, change_request=idea if iterating else "", confirm=confirm,
                                session_allow=session_allow, auto_checkpoints=args.yes_checkpoints,
                                stub=args.stub, max_steps_explicit=loaded.sources.get("max_steps") != "default",
                                config_warnings=[])

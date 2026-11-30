@@ -274,6 +274,17 @@ class WsHub:
                 if not isinstance(rid, str) or not valid_run_id(rid):
                     raise CommandError("invalid", "invalid run id")
                 return {"run_id": svc.factory.start(resume=rid, review_mode=mode)}
+            cr = data.get("change_request")
+            if cr is not None:
+                base = data.get("iterate_of")
+                if not isinstance(cr, str) or not 1 <= len(cr.strip()) <= 4000:
+                    raise CommandError("invalid", "change_request must be 1 to 4000 characters")
+                if base is not None and (not isinstance(base, str) or not valid_run_id(base)):
+                    raise CommandError("invalid", "invalid run id")
+                return {"run_id": svc.factory.start(review_mode=mode, concurrency=opt("concurrency", 1, 8),
+                                                    debug_rounds=opt("debug_rounds", 1, 20),
+                                                    yes_checkpoints=data.get("yes_checkpoints") is True,
+                                                    change_request=cr, iterate_of=base)}
             idea = data.get("idea")
             if not isinstance(idea, str) or not 1 <= len(idea.strip()) <= 4000:
                 raise CommandError("invalid", "idea must be 1 to 4000 characters")

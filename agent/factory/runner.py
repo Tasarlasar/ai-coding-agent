@@ -23,7 +23,7 @@ from agent.factory.agents import (AgentOutcome, ProviderFactory, RunContext, cha
 from agent.factory.checkpoints import CheckpointController
 from agent.factory.clock import SystemClock
 from agent.factory.config import FactorySettings, resolve_role_model, resolve_test_command
-from agent.factory import delivery
+from agent.factory import delivery, iterate
 from agent.factory.debug_loop import DebugLoop, debug_scope
 from agent.factory.events import EventBus
 from agent.factory.executor import NodeResult, ParallelExecutor
@@ -37,7 +37,7 @@ from agent.factory.scopes import audit_changes, audit_ignored, matches
 from agent.factory.slicing import SliceRequest, build_slice
 from agent.factory.gitlock import GitGuard
 from agent.factory.stacks import allowed_prefixes, architect_advice, parse_commands, requested_stack, tool_needed
-from agent.factory.store import RunStore, UserTouched, snapshot_hashes
+from agent.factory.store import RunStore, UserTouched, snapshot_hashes, valid_run_id
 from agent.factory.testrun import TestRun
 from agent.factory.trace import build_trace, matrix_gaps
 from agent.factory.validator import (Problem, ValidationContext, format_correction, validate_review,
@@ -101,6 +101,11 @@ def _sha_file(path: Path) -> str | None:
 def _sha_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 TEST_TIMEOUT_S = 300
+INCREMENTAL_RULES = (
+    "Incremental mode: the artifact below already exists from the previous run. Keep every existing ID and its "
+    "number. Add new entries with the next free numbers. Change only entries the change request touches. Mark a "
+    "removed requirement `status: dropped` instead of deleting it. Add `cr: [{cr}]` to every new or modified entry. "
+    "Do not rewrite untouched entries.")
 class _TimeoutSettings:
     """Settings view that gives the shell tool the test timeout and delegates everything else."""
     def __init__(self, base: Any, seconds: int) -> None:
@@ -122,14 +127,45 @@ class FactoryRunner:
                  terminal_active: Callable[[], bool] = lambda: False,
                  test_executor: Callable[[], TestRun] | None = None, max_steps_explicit: bool = False,
                  config_warnings: list[str] | None = None,
-                 tool_wrapper: Callable[[dict, str, str, str], dict] | None = None) -> None:
+                 tool_wrapper: Callable[[dict, str, str, str], dict] | None = None,
+                 iterate_of: str | None = None, change_request: str = "") -> None:
         self.workspace, self.base, self.fs = workspace, base_settings, fs
         self.idea = idea
         self.resumed = resume is not None
+        self.iterate_of: str | None = iterate_of
+        self.change_request = change_request.strip()
+        self.cr_id: str | None = None
+        self._base_docs: dict = {}
+        self._affected: iterate.Affected | None = None
+        self._restored: set[str] = set()
+        self._changelog_before: str | None = None
+        self._release_version: str | None = None
+        if resume and not iterate_of:
+            old = RunStore.open(workspace.root, resume).read_status() if valid_run_id(resume) else {}
+            self.iterate_of = old.get("iterate_of") or None
+            self.cr_id = old.get("cr") or None
+        if self.iterate_of:
+            root = workspace.root
+            if not (root / ".factory").is_dir():
+                raise ValueError(iterate.NO_FACTORY.format(root=root))
+            if not valid_run_id(self.iterate_of) or not (root / ".factory" / "runs" / self.iterate_of).is_dir():
+                raise ValueError(f"no such base run: {self.iterate_of}")
+            if not resume and not 1 <= len(self.change_request) <= iterate.MAX_CR:
+                raise ValueError(f"the change request must be 1 to {iterate.MAX_CR} characters")
+            self._base_docs = iterate.load_docs(root / ".factory" / "runs" / self.iterate_of)
+            if not idea:
+                try:
+                    text = (root / ".factory" / "runs" / self.iterate_of / "idea.md").read_text(encoding="utf-8")
+                    self.idea = text.split("---", 2)[-1].strip()[:4000]
+                except OSError:
+                    self.idea = ""
         self.store = RunStore.open(workspace.root, resume) if resume else RunStore.create(workspace.root)
         self._resume_status = self.store.read_status() if resume else {}
         if resume and not idea:
             self.idea = self._read_idea()
+        if resume and self.iterate_of and not self.change_request:
+            doc = self.store.parse("iterate.md")
+            self.change_request = doc.text.split("---", 2)[-1].strip() if doc else ""
         self.clock = clock or SystemClock()
         values = secrets.secret_values(os.environ)
         for spec in fs.roles.values():
@@ -253,6 +289,8 @@ class FactoryRunner:
         st = self.store
         if not self.resumed:
             st.write_runtime("idea.md", f"---\nid: idea\nstage: input\nauthor: user\nstatus: final\n---\n{self.idea}\n")
+            if self.iterate_of:
+                self._start_iterate()
         resolved = {r: resolve_role_model(r, self.fs, self.base, self.rc.max_steps_explicit).model for r in ROLES}
         st.set_front(settings_hash=self.fs.settings_hash(), started=_iso_now())
         st.update_extras(state="running")
@@ -278,8 +316,13 @@ class FactoryRunner:
             reviewed = extras.get("reviewed")
             if isinstance(reviewed, dict):
                 self._reusable_reviews = {k: v for k, v in reviewed.items() if isinstance(v, dict)}
+            if self.iterate_of:
+                st.update_extras(iterate_of=self.iterate_of, cr=self.cr_id or "")
             if extras.get("settings_hash") not in (None, self.fs.settings_hash()):
                 self.warnings.append("factory settings changed since this run started")
+        if self.iterate_of:
+            for stage in ("requirements", "design", "testing", "documentation"):
+                self._prev_docs[stage] = self._base_docs  # existing IDs may not disappear
         self.recorder.on_change = self._persist_metrics  # set after restore so it is not saved half-restored
         self._persist_metrics()
         self.bus.publish("run_started", idea=self.idea[:200], stages=list(self.fs.stages),
@@ -287,6 +330,49 @@ class FactoryRunner:
                          models={r: m for r, m in resolved.items() if m})
         if self.resumed:
             self.bus.publish("metrics", totals=self.recorder.totals())
+
+    def _start_iterate(self) -> None:
+        """New run of an iteration: copy the base ground truth, allocate CR-n, record the link."""
+        st = self.store
+        base_dir = self.workspace.root / ".factory" / "runs" / str(self.iterate_of)
+        for name in iterate.COPY_DOCS:
+            try:
+                st.write_runtime(name, (base_dir / name).read_text(encoding="utf-8"))
+            except OSError:
+                continue
+        self.cr_id = iterate.append_cr(self.workspace.root, str(self.iterate_of), st.run_id, self.change_request)
+        st.write_runtime("iterate.md", f"---\nid: iterate\nstage: input\nauthor: runtime\nstatus: final\n"
+                         f"base_run: {self.iterate_of}\ncr: {self.cr_id}\n---\n{self.change_request}\n")
+        st.update_extras(iterate_of=self.iterate_of, cr=self.cr_id)
+        self.bus.publish("iterate_started", base_run=self.iterate_of, cr=self.cr_id)
+
+    def _cr_block(self) -> str:
+        return (f"Change request {self.cr_id} (base run {self.iterate_of}):\n{self.change_request}\n\n"
+                + INCREMENTAL_RULES.format(cr=self.cr_id))
+
+    def _affected_lines(self) -> str:
+        a = self._affected.describe() if self._affected else {}
+        return "Affected IDs: " + "; ".join(f"{k} {', '.join(v) or 'none'}" for k, v in a.items())
+
+    def _skip_unaffected(self, sched: Scheduler, entries: list) -> None:
+        """Iterate: tasks the change request does not touch are restored as done and not run again."""
+        self._affected = iterate.affected(self._base_docs, self.store.parse_all())
+        self._restored = {e.id for e in entries
+                          if e.id not in self._affected.tasks or e.fields.get("status") == "dropped"}
+        self._apply_restored(sched)
+        a = self._affected
+        self.bus.publish("iterate_plan", cr=self.cr_id, affected=a.describe(),
+                         rerun=sorted(a.tasks & {e.id for e in entries}), kept=sorted(self._restored))
+        marker = f"{self.cr_id} changed no requirement"
+        if a.empty and marker not in (self.store.read("questions.md") or ""):
+            self.store.add_unknown(f"{marker}, design entry or task. Is the change request already satisfied?",
+                                   "no change needed", "runtime")
+            self.bus.publish("warning", stage="design", message=f"{self.cr_id}: no change needed; "
+                             "only quality, security and documentation are refreshed")
+
+    def _apply_restored(self, sched: Scheduler) -> None:
+        for tid in self._restored:
+            sched.restore(tid, Status.DONE, 0)
 
     def _wall_seconds(self) -> float:
         return self._prior_wall + (time.time() - self._started_at)
@@ -312,6 +398,8 @@ class FactoryRunner:
                 sched.restore(nid, Status.DONE if done else Status.PENDING, int(row[4]))
             except (KeyError, ValueError):
                 continue
+        if self._restored:
+            self._apply_restored(sched)  # a half-saved table must not re-run kept tasks
         return sched
 
     def _expand(self, sched: Scheduler, tasks_doc) -> None:
@@ -319,6 +407,8 @@ class FactoryRunner:
         new = expand_tasks(entries, self.fs.stages)
         sched.add_nodes(new)
         sched.set_deps("coding:gate", ("coding:expanded", *[n.id for n in new]))
+        if self.iterate_of:
+            self._skip_unaffected(sched, entries)
 
     def _execute(self) -> str:
         sched = self._scheduler = self._build_scheduler()
@@ -405,6 +495,8 @@ class FactoryRunner:
             elif nid == "security:gate":
                 res = self._security_report() or self._single_gate("security", "security:audit", review=False)
             elif nid == "release:gate":
+                if self.iterate_of:
+                    self._iterate_release()
                 res = self._single_gate("release", "release", review=False)
             elif nid == "acceptance:matrix":
                 res = self._acceptance_matrix()
@@ -421,6 +513,69 @@ class FactoryRunner:
     # ---- authoring ----
     def _request_for(self, node_id: str) -> tuple[str, str, str, tuple, str]:
         """Return (role, task line, ground-truth slice, owned paths, stage) for an author node."""
+        role, line, text, owns, stage = self._plain_request(node_id)
+        if self.iterate_of:
+            text, line = self._iterate_request(node_id, text, line)
+        return role, line, text, owns, stage
+
+    def _iterate_request(self, node_id: str, text: str, line: str) -> tuple[str, str]:
+        """Incremental variant of an author request: the existing artifact, the CR and the affected IDs."""
+        cr = self._cr_block()
+        if node_id == "requirements":
+            return (cr + "\n\nExisting spec.md:\n" + (self.store.read("spec.md") or ""),
+                    f"Update spec.md for {self.cr_id} incrementally and rewrite the requirements handoff.")
+        if node_id == "design":
+            return (text + "\n\n" + cr + "\n\nExisting design.md:\n" + (self.store.read("design.md") or "")
+                    + "\n\nExisting tasks.md:\n" + (self.store.read("tasks.md") or ""),
+                    f"Update design.md and tasks.md for {self.cr_id} incrementally and write the design handoff.")
+        if node_id == "testing:author":
+            return (text + "\n\n" + cr + "\n" + self._affected_lines() + "\nRewrite only the tests for the affected "
+                    "requirements; keep the other test files and TEST entries as they are. The whole suite runs "
+                    "afterwards as the regression run.", line)
+        if node_id.startswith("documentation:"):
+            return (text + "\n\n" + cr + "\n" + self._affected_lines() + "\nRegenerate only the affected DOC entries "
+                    "and their files; keep the others.", line)
+        if node_id.startswith("TASK-"):
+            return (text + "\n\n" + cr + "\nThe files you own may already exist from the previous run: edit them in "
+                    "place and keep behaviour the change request does not mention.", line)
+        if node_id == "release":
+            ver = self._next_version()
+            return (text + f"\n\n{self.cr_id}: this is release {ver}. Append a new `## [{ver}]` section to CHANGELOG.md "
+                    "and keep every older section untouched. Add a new REV entry for this version, keep the old ones, "
+                    f"and write VERSION as {ver}.", line)
+        return text + "\n\n" + cr + "\n" + self._affected_lines(), line
+
+    def _next_version(self) -> str:
+        if self._release_version is None:
+            self._release_version = iterate.bump_minor(iterate.base_version(self._base_docs, self.workspace.root))
+        return self._release_version
+
+    def _iterate_release(self) -> None:
+        """Runtime: guarantee the new changelog section, VERSION and release record, without touching old entries."""
+        root, ver = self.workspace.root, self._next_version()
+        a = self._affected or iterate.Affected()
+        titles = {e.id: e.title for d in self.store.parse_all().values() for e in d.entries if e.type == "REQ"}
+        section = iterate.changelog_section(ver, str(self.cr_id), " ".join(self.change_request.split()), a, titles)
+        try:
+            current = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+        except OSError:
+            current = None
+        text = iterate.ensure_changelog(current, self._changelog_before, section, ver)
+        if text != current:
+            (root / "CHANGELOG.md").write_text(text, encoding="utf-8")
+        old_ver = iterate.base_version(self._base_docs, root)
+        written = ["CHANGELOG.md"] + iterate.bump_manifests(root, old_ver, ver)
+        rel = self.store.parse("release.md")
+        if rel is not None and not any(e.fields.get("version") == ver for e in rel.entries):
+            n = max((e.number for e in rel.entries if e.type == "REV"), default=0) + 1
+            entry = (f"\n### REV-{n}: Release {ver}\nversion: {ver}\ntag: v{ver}\nfiles: [CHANGELOG.md, VERSION]\n"
+                     f"cr: [{self.cr_id}]\nTag note: run `git tag -a v{ver}` after review; the factory never creates tags.\n")
+            self.store.write_runtime("release.md", rel.text.rstrip("\n") + "\n" + entry)
+        for p in written:
+            self.user_touched.add(p)
+        self.bus.publish("iterate_release", cr=self.cr_id, version=ver, files=written)
+
+    def _plain_request(self, node_id: str) -> tuple[str, str, str, tuple, str]:
         docs = self.store.parse_all()
         budget = self.fs.slice_max_chars
         if node_id == "requirements":
@@ -466,6 +621,11 @@ class FactoryRunner:
 
     def _run_author(self, node: Node, extra: str = "") -> NodeResult:
         nid = node.id
+        if self.iterate_of and nid == "release" and self._changelog_before is None:
+            try:
+                self._changelog_before = (self.workspace.root / "CHANGELOG.md").read_text(encoding="utf-8")
+            except OSError:
+                self._changelog_before = ""
         role, line, text, owns, stage = self._request_for(nid)
         notes = self._task_notes.pop(nid, []) if nid.startswith("TASK-") else []
         if nid.startswith("TASK-") and self._counter("author_runs", nid) > 0 and not notes and not extra:
@@ -549,6 +709,10 @@ class FactoryRunner:
             delivery.run_steps(delivery.detect_stack(root, commands), delivery.project_name(root), commands),
             built, self.warnings[-5:], getattr(self, "_quality_summary", "not run"),
             getattr(self, "_security_summary", "not run"), problems)
+        if self.iterate_of:
+            report += iterate.render_cr_section(
+                str(self.cr_id), " ".join(self.change_request.split()), self.iterate_of,
+                self._affected or iterate.Affected(), sorted(self._restored), tests, self._next_version())
         (root / "DELIVERY_REPORT.md").write_text(report, encoding="utf-8")
         (reports / "DELIVERY_REPORT.md").write_text(report, encoding="utf-8")
         self.user_touched.add("DELIVERY_REPORT.md")
@@ -581,7 +745,8 @@ class FactoryRunner:
         tasks = docs.get("tasks.md")
         rows = self.store.snapshot_copy()
         skipped = frozenset(n.id for n, s, *_ in rows if getattr(s, "value", s) in ("skipped", "failed"))
-        done = frozenset(n.id for n, s, *_ in rows if getattr(s, "value", s) == "done" and n.id.startswith("TASK-"))
+        done = frozenset(n.id for n, s, *_ in rows if getattr(s, "value", s) == "done" and n.id.startswith("TASK-")
+                         and n.id not in self._restored)
         for t in (tasks.entries if tasks else []):
             if t.type != "TASK":
                 continue
@@ -926,7 +1091,7 @@ class FactoryRunner:
 
     def _task_ids(self) -> list[str]:
         doc = self.store.parse("tasks.md")
-        return [e.id for e in doc.entries if e.type == "TASK"] if doc else []
+        return [e.id for e in doc.entries if e.type == "TASK" and e.id not in self._restored] if doc else []
 
     def _change_summary(self) -> str:
         lines = []
@@ -1011,6 +1176,14 @@ class FactoryRunner:
         self._write_trace()
         self._project_log(changes)
         report = render_report(data, self.warnings, last.output if last and not last.passed else "", str(st.dir))
+        if self.iterate_of and self.cr_id:
+            if outcome == "passed":
+                iterate.set_cr_status(self.workspace.root, self.cr_id, "applied")
+            a = self._affected.describe() if self._affected else {}
+            report += (f"\n\nChange request {self.cr_id} ({'applied' if outcome == 'passed' else 'still open'}), base run "
+                       f"{self.iterate_of}\n  tasks re-run: {', '.join(a.get('tasks', [])) or 'none'}\n"
+                       f"  tasks kept: {', '.join(sorted(self._restored)) or 'none'}\n"
+                       f"  version: {self._next_version()}\n")
         self.result = RunResult(outcome, exit_code, st.run_id, str(st.dir), data, report, list(self.warnings))
         self.bus.publish("metrics", totals=self.recorder.totals())
         self.bus.publish("run_finished", state=outcome, outcome=outcome, exit_code=exit_code,

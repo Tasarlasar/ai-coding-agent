@@ -20,15 +20,23 @@ def build_trace(docs: Mapping[str, Document]) -> str:
     reqs, dess = _entries(docs, "REQ"), _entries(docs, "DES")
     tasks, tests, doc_entries = _entries(docs, "TASK"), _entries(docs, "TEST"), _entries(docs, "DOC")
     des_for = {r.id: [d.id for d in dess if r.id in d.list_field("covers")] for r in reqs}
-    lines = ["# Trace", "", "| REQ | DES | TASK | TEST | DOC |", "|---|---|---|---|---|"]
+    with_cr = any(e.fields.get("cr") for e in [*reqs, *dess, *tasks, *tests, *doc_entries])
+    lines = ["# Trace", "", "| REQ | DES | TASK | TEST | DOC |" + (" CR |" if with_cr else ""),
+             "|---|---|---|---|---|" + ("---|" if with_cr else "")]
     for r in reqs:
         ds = des_for[r.id]
         ts = [t.id for t in tasks if r.id in t.list_field("reqs") or set(ds) & set(t.list_field("implements"))]
         te = [t.id for t in tests if r.id in t.list_field("verifies")]
         do = [x.id for x in doc_entries if set(ds) & set(x.list_field("describes"))]
         mark = " (dropped)" if r.fields.get("status") == "dropped" else ""
-        lines.append(f"| {r.id}{mark} | {', '.join(_sorted_ids(ds))} | {', '.join(_sorted_ids(ts))} | "
-                     f"{', '.join(_sorted_ids(te))} | {', '.join(_sorted_ids(do))} |")
+        row = (f"| {r.id}{mark} | {', '.join(_sorted_ids(ds))} | {', '.join(_sorted_ids(ts))} | "
+               f"{', '.join(_sorted_ids(te))} | {', '.join(_sorted_ids(do))} |")
+        if with_cr:  # change requests that touched this requirement or anything linked to it
+            linked = {x.id for x in [*dess, *tasks, *tests, *doc_entries]} & {*ds, *ts, *te, *do}
+            crs = [c for e in [r, *dess, *tasks, *tests, *doc_entries] if e.id == r.id or e.id in linked
+                   for c in e.list_field("cr")]
+            row += f" {', '.join(_sorted_ids(crs))} |"
+        lines.append(row)
     orphans: list[str] = []
     req_ids = {r.id for r in reqs}
     des_ids = {d.id for d in dess}

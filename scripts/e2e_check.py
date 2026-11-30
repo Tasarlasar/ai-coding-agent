@@ -210,6 +210,21 @@ r7.run()
 check("role path scope rejects out-of-scope write", not (r7.workspace.root / "tests/evil.py").exists()
       and any(e.type == "scope_violation" for e in r7.bus.since(0)))
 
+# iterate: a change request on top of a finished build re-runs only the affected tasks
+r8, _ = factory_run()
+base8 = r8.run()
+from agent.factory import iterate as _it
+wsp8 = r8.workspace.root
+base9 = config.load_settings(wsp8, {"model": "stub", "permissions": {"read": "allow", "write": "allow", "edit": "allow", "shell": "allow"}}).settings
+f9 = StubProviderFactory(iterate_cr="CR-1")
+r9 = FactoryRunner(r8.workspace, base9, FactorySettings(), f9, "", stub=True, auto_checkpoints=True,
+                   iterate_of=r8.store.run_id, change_request=ss.ITERATE_CR_TEXT)
+res9 = r9.run()
+ran9 = [e.task_id for e in r9.bus.since(0) if e.type == "agent_started"]
+check("iterate run passes and re-runs only the affected task", base8.outcome == "passed" and res9.outcome == "passed"
+      and "TASK-3" in ran9 and "TASK-1" not in ran9 and "TASK-2" not in ran9, str(ran9))
+check("iterate appends the changelog and applies the CR", (wsp8 / "CHANGELOG.md").read_text().index("## [0.2.0]") < (wsp8 / "CHANGELOG.md").read_text().index("## [0.1.0]")
+      and _it.read_cr_status(wsp8, "CR-1") == "applied")
 bad = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(bad)}/{len(results)} passed")
 sys.exit(1 if bad else 0)

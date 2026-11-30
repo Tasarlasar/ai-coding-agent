@@ -90,6 +90,16 @@ The `factory` object in the global `config.json` sets `concurrency`, `debug_max_
 
 `--stub` runs scripted agents (`stub_scripts.py`) that build a small text statistics project. The first design the Architect writes cites a requirement that does not exist, so the demo shows the validator rejecting an output and the agent correcting it. Tests use the same scripts with barriers to prove overlap and the cap without sleeping.
 
+## Iterate (maintenance) mode
+`agent factory iterate "<change request>" --workspace DIR [--run RUN_ID] [--force-base]` (or the Iterate button in the IDE Factory view) changes a project the factory already built. It exits with a clear message when the workspace has no `.factory/` or no finished base run.
+1. A new run starts from a copy of the base run's `spec.md design.md tasks.md tests.md docs.md release.md`; the base run is never modified. `iterate.md` in the new run records `base_run` and the request, and `status.md` stores `iterate_of` and `cr` so `--resume` works.
+2. The next `CR-n` is appended to `.factory/changerequests.md` (`status: open`, base run, run id, quoted text). It becomes `applied` when the run passes.
+3. The Analyst and Architect work incrementally: existing IDs stay, new ones take the next numbers, removed requirements become `status: dropped`, and each new or modified entry carries `cr: [CR-n]`. The validator rejects a run that loses an existing ID.
+4. `iterate.affected` compares entry hashes (the `cr` field is ignored) and follows REQ to DES to TASK (plus tasks that depend on an affected task) to TEST to DOC. Tasks outside the set are restored as `done` and not run. The Tester rewrites only affected tests, the Writer only affected docs, and the whole test command still runs as the regression suite. Quality, security and acceptance cover the whole workspace.
+5. The runtime (not a model) guarantees the release record: a new `## [x.y.0]` section at the top of `CHANGELOG.md` that cites REQ and CR IDs, old sections kept, `VERSION` (and `pyproject.toml` or `package.json` when they hold the old version) bumped by one minor, and a new `REV` entry in `release.md`.
+6. `trace.md` gets a `CR` column when any entry has a `cr` field, and `DELIVERY_REPORT.md` ends with a "Change request CR-n" section (affected IDs, tasks re-run and kept, regression result).
+If the request changes no requirement, design entry or task, the run records an `UNKNOWN` ("no change needed") and refreshes quality, security and documentation only. Tests: `tests/test_factory_iterate.py`.
+
 ## Known limits
 
 - Reads are not scoped: an agent may `read_file` any workspace file.

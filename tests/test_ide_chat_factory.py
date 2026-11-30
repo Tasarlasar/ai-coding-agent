@@ -105,6 +105,23 @@ def test_factory_run_with_stack_and_pause_events(tmp_path):
             idea = next((server.config.workspace.root / ".factory" / "runs").iterdir()) / "idea.md"
             assert "Target stack: python-cli" in idea.read_text()
     run(go())
+def test_factory_iterate_from_the_ide(tmp_path):
+    async def go():
+        async with running(tmp_path) as (server, s, base):
+            ws = await connect(s, base)
+            await send(ws, "factory.start", {"change_request": "add a thing"}, "n")
+            err = (await until(ws, lambda f: f.get("id") == "n"))[-1]
+            assert err["code"] == "invalid" and "no .factory directory" in err["message"]
+            await send(ws, "factory.start", {"change_request": "x", "iterate_of": "../x"}, "m")
+            assert (await until(ws, lambda f: f.get("id") == "m"))[-1]["code"] == "invalid"
+            await send(ws, "factory.start", {"idea": "text stats", "yes_checkpoints": True}, "a")
+            await until(ws, is_event("run_finished"), timeout=120)
+            await send(ws, "factory.start", {"change_request": "add a --top option", "yes_checkpoints": True}, "b")
+            frames = await until(ws, is_event("run_finished"), timeout=120)
+            assert frames[-1]["event"]["data"]["outcome"] == "passed"
+            assert any(f["kind"] == "event" and f["event"]["type"] == "iterate_started" for f in frames)
+            assert "CR-1" in (server.config.workspace.root / ".factory" / "changerequests.md").read_text()
+    run(go())
 def N(id, deps=()):
     num = int(id.split("-")[1])
     return Node(id, "coding", "agent", "Developer", tuple(deps), frozenset(), 2000 + num)

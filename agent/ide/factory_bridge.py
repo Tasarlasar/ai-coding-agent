@@ -5,6 +5,7 @@ import threading
 from typing import Any
 
 from agent.config import ConfigError
+from agent.factory import iterate
 from agent.factory.agents import litellm_provider_factory
 from agent.factory.config import resolve_api_key, resolve_role_model
 from agent.factory.roles import ROLES
@@ -39,16 +40,26 @@ class FactoryService:
 
     def start(self, idea: str = "", concurrency: int | None = None, debug_rounds: int | None = None,
               yes_checkpoints: bool = False, resume: str | None = None, review_mode: str = "supervised",
-              stack: str = "auto") -> str:
+              stack: str = "auto", change_request: str = "", iterate_of: str | None = None) -> str:
         """Start or resume a run and return its id. Raises RuntimeError("busy") or ValueError(message)."""
         idea = (idea or "").strip()
+        change_request = (change_request or "").strip()
+        if change_request:
+            if resume is not None:
+                raise ValueError("a change request starts a new run")
+            if len(change_request) > MAX_IDEA:
+                raise ValueError(f"the change request is too long (limit {MAX_IDEA} characters)")
+            base_run, problem = iterate.pick_base(self.svc.server.config.workspace.root, iterate_of)
+            if problem:
+                raise ValueError(problem)
+            iterate_of, idea = base_run, ""
         if review_mode not in ("supervised", "auto"):
             raise ValueError("review mode must be supervised or auto")
-        if resume is None and not idea:
+        if resume is None and not idea and not change_request:
             raise ValueError("an idea is required")
         if len(idea) > MAX_IDEA:
             raise ValueError(f"the idea is too long (limit {MAX_IDEA} characters)")
-        if stack != "auto" and resume is None:
+        if stack != "auto" and resume is None and not change_request:
             idea = apply_stack(idea, stack)
         if resume is not None:
             runs.run_dir(self.svc.server.config.workspace, resume)
@@ -67,7 +78,8 @@ class FactoryService:
             session_allow = self.svc.session_allow
             if cfg.stub:
                 from agent.factory.stub_scripts import StubProviderFactory
-                factory = self.svc.server.provider_factory or StubProviderFactory()
+                factory = self.svc.server.provider_factory or StubProviderFactory(
+                    iterate_cr=iterate.peek_next_cr(cfg.workspace.root) if change_request else None)
                 session_allow = set(STUB_GRANT)
             else:
                 factory = self.svc.server.provider_factory or litellm_provider_factory
@@ -88,7 +100,8 @@ class FactoryService:
                 cfg.workspace, base, fs, factory, idea, resume=resume, confirm=self.svc.broker.ask,
                 session_allow=session_allow, auto_checkpoints=yes_checkpoints, stub=cfg.stub,
                 user_touched=self.user_touched, terminal_active=self.svc.terminal_active,
-                max_steps_explicit=explicit,
+                max_steps_explicit=explicit, iterate_of=iterate_of if change_request else None,
+                change_request=change_request,
                 tool_wrapper=lambda tools, role, node_id, run_id: self.svc.changes.wrap_tools(
                     tools, role, node_id, review_mode, run_id))
         except BaseException:

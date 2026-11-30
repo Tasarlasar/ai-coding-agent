@@ -87,6 +87,11 @@ export async function startRun() {
   if (!canStart(idea, fstate().live)) return;
   await wsCall('factory.start', { idea: idea.trim(), concurrency: opts.concurrency, debug_rounds: opts.debug_rounds, yes_checkpoints: opts.yes, stack: opts.stack, review_mode: store.get().reviewMode });
 }
+// Iterate: the text box holds a change request for the project in this workspace (latest finished run).
+export async function iterateRun() {
+  if (!canStart(idea, fstate().live)) return;
+  await wsCall('factory.start', { change_request: idea.trim(), concurrency: opts.concurrency, debug_rounds: opts.debug_rounds, yes_checkpoints: opts.yes, review_mode: store.get().reviewMode });
+}
 export const stopRun = () => wsCall('factory.stop', {});
 export const pauseRun = () => wsCall('factory.pause', { paused: true });
 export const continueRun = () => wsCall('factory.pause', { paused: false });
@@ -145,7 +150,7 @@ export function renderFactoryView() {
   view.classList.add('view');
   const counter = h('span', { class: 'muted', id: 'idea-count', text: `${idea.length}/${MAX_IDEA}` });
   const ideaBox = h('textarea', { id: 'idea', rows: 3, maxLength: MAX_IDEA, style: 'width:100%', 'aria-label': 'Project idea', placeholder: 'What should the factory build? e.g. a command line tool that counts words in a text file', value: idea,
-    oninput: (e) => { idea = e.target.value; counter.textContent = `${idea.length}/${MAX_IDEA}`; const b = $('#factory-start'); if (b) b.disabled = !canStart(idea, fstate().live); } });
+    oninput: (e) => { idea = e.target.value; counter.textContent = `${idea.length}/${MAX_IDEA}`; const b = $('#factory-start'); if (b) b.disabled = !canStart(idea, fstate().live); const it = $('#factory-iterate'); if (it) it.disabled = !canStart(idea, fstate().live); } });
   const num = (key, min, max, label) => h('label', { text: `${label} ` }, h('input', { type: 'number', min, max, value: opts[key], style: 'width:60px', onchange: (e) => { opts[key] = Math.min(max, Math.max(min, Number(e.target.value) || min)); e.target.value = opts[key]; } }));
   view.append(h('h2', { text: 'Software factory' }),
     h('div', { class: 'card' }, ideaBox, h('div', { class: 'row' }, h('span', { class: 'spacer' }), counter),
@@ -160,6 +165,7 @@ export function renderFactoryView() {
         h('label', {}, h('input', { type: 'checkbox', id: 'factory-yes', checked: opts.yes, onchange: (e) => { opts.yes = e.target.checked; } }), ' auto-approve checkpoints')),
       h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' },
         h('button', { class: 'primary', id: 'factory-start', type: 'button', disabled: !canStart(idea, f.live), onclick: startRun }, icon('play', 12), ' Start run'),
+        h('button', { class: 'ghost', id: 'factory-iterate', type: 'button', title: 'Treat the text as a change request for the project already built here: only the affected tasks, tests and docs are redone.', disabled: !canStart(idea, f.live), onclick: iterateRun }, icon('play', 12), ' Iterate'),
         h('button', { class: 'ghost', id: 'factory-pause', type: 'button', disabled: !ctl.pause, onclick: pauseRun }, icon('pause', 12), ' Pause'),
         h('button', { class: 'ghost', id: 'factory-continue', type: 'button', disabled: !ctl.resume, onclick: continueRun }, icon('play', 12), ' Continue'),
         h('button', { class: 'danger', id: 'factory-stop', type: 'button', disabled: !ctl.stop, onclick: stopRun }, icon('stop', 12), ' Stop'),
