@@ -191,6 +191,10 @@ with sync_playwright() as p:
     page.click(".notif-center [aria-label='Close notifications']")
     check("the progress bar is idle", page.locator("#progress.hidden").count() == 1 and page.get_attribute("#progress", "role") == "progressbar")
     page.screenshot(path=images + "/ide-search.png")
+    page.keyboard.press("Control+Shift+p"); page.wait_for_selector(".qi-item, .palette-item, [role=option]", timeout=5000)
+    page.keyboard.type("theme"); page.wait_for_timeout(300)
+    page.screenshot(path=images + "/ide-palette.png")
+    page.keyboard.press("Escape"); page.wait_for_timeout(200)
     # terminal
     page.keyboard.press("Control+`"); page.click("text=Allow once", timeout=10000)  # shell permission is "ask"
     page.wait_for_selector(".xterm-screen", timeout=15000)
@@ -228,6 +232,7 @@ with sync_playwright() as p:
     check("tool cards are collapsed until clicked and show a status", page.locator(".msg.tool .tool-body.hidden").count() >= 3 and page.locator(".msg.tool.ok").count() >= 3)
     page.click(".msg.tool.ok .tool-head >> nth=1"); check("clicking a tool card shows its result", page.locator(".msg.tool .tool-body:not(.hidden) .tool-out").count() == 1)
     check("user message shows its context chip", "#src/app.py" in page.inner_text("#chat-log .msg.user >> nth=-1"))
+    while page.locator(".toast .toast-close").count(): page.locator(".toast .toast-close").first.click(); page.wait_for_timeout(100)
     page.screenshot(path=images + "/ide-chat.png")
     page.wait_for_selector("[data-testid=diff-card]", timeout=10000)
     notes = pathlib.Path(sys.argv[3]) / "notes.txt"
@@ -502,7 +507,10 @@ with sync_playwright() as p:
     check("Output panel shows the factory channel", "run started" in page.inner_text("[data-testid=output-log]"))
     page.click("#bottom-close")
     for _ in range(4): page.keyboard.press("Control+w"); page.wait_for_timeout(150)
-    page.click(".ab-item[data-view=factory]")
+    if not page.locator("#factory-dashboard").is_visible(): page.click(".ab-item[data-view=factory]")
+    if not page.locator("#factory-dashboard").is_visible(): page.click(".ab-item[data-view=factory]")
+    page.click("#factory-dashboard"); page.wait_for_selector("[data-testid=pipeline-graph] .gnode"); page.wait_for_timeout(600)
+    page.evaluate("document.querySelectorAll('#view, #view *').forEach(e => { e.scrollTop = 0 })"); page.wait_for_timeout(200)
     page.screenshot(path=images + "/ide-factory.png")
     # settings editor
     page.click(".ab-item[data-view=settings]"); page.wait_for_selector("text=Per-role models")
@@ -522,6 +530,8 @@ with sync_playwright() as p:
     check("user scope enables them", page.locator("#view .si[data-key='model'] input").first.is_enabled())
     key_ph = page.get_attribute("#api-key", "placeholder")
     check("API key input is write-only (password type, no value)", page.get_attribute("#api-key", "type") == "password" and page.input_value("#api-key") == "" and "sk-" not in key_ph, key_ph)
+    page.wait_for_timeout(800)
+    page.evaluate("document.querySelectorAll('#view, #view *').forEach(e => { e.scrollTop = 0 })"); page.wait_for_timeout(200)
     page.screenshot(path=images + "/ide-settings.png")
     dev = "#view .si[data-key='factory.roles.Developer.model'] input"
     page.fill(dev, "openai/ui-check-model"); page.keyboard.press("Tab"); page.wait_for_timeout(800)
