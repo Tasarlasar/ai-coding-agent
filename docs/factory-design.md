@@ -1,6 +1,6 @@
 # Agentic Software Factory: design
 
-The factory (Project 2) runs several role agents over the Project 1 agent loop. Each agent is the existing `AgentLoop` with its own system prompt, tool set, path scope, model and change log. The agents share state only through Markdown files in `<workspace>/.factory/runs/<run-id>/`.
+The factory (Project 2) runs ten role agents (nine workers and a Reviewer) over the Project 1 agent loop. Each agent is the existing `AgentLoop` with its own system prompt, tool set, path scope, model and change log. The agents share state only through Markdown files in `<workspace>/.factory/runs/<run-id>/`.
 
 ```mermaid
 flowchart LR
@@ -15,7 +15,9 @@ flowchart LR
     CG --> TR[run tests]
     TE --> TR
     TR -->|fail| DB[Debugger, max 5 rounds] --> TR
-    TR -->|pass| WF[Writer: final docs.md DOC-n]
+    TR -->|pass| Q[quality review] & SE[security scan + audit] & WF[Writer: final docs]
+    Q & SE & WF --> REL[DevOps: release files]
+    REL --> ACC[acceptance: trace matrix + DELIVERY_REPORT.md]
     DB -->|5 rounds failed| STOP[stop and report]
 ```
 
@@ -23,15 +25,23 @@ flowchart LR
 
 | File | Written by | Content |
 |---|---|---|
-| `idea.md` | runtime | the user's idea |
+| `idea.md` | runtime | the user's idea (and a `Target stack:` line when `--stack` is set) |
 | `spec.md` | Analyst | `REQ-n` entries with priority and acceptance |
-| `design.md`, `tasks.md` | Architect | `DES-n` (covers REQ, interfaces) and `TASK-n` (implements DES, owns files, depends) |
+| `design.md`, `tasks.md` | Architect | `DES-n` (covers REQ, interfaces, a Stack and a machine-readable Run commands block) and `TASK-n` (implements DES, owns files, depends) |
 | `tests.md` | Tester | `TEST-n` (verifies REQ, file) and the test command |
 | `docs.md` | Writer | `DOC-n` (describes DES, file) |
+| `code-review.md` | Reviewer | quality findings from the quality stage |
+| `security.md` | SecurityAuditor | audit of the runtime scan, `SEC-n` findings |
+| `release.md` | DevOps | `REV-n` release record: version, tag note, files |
+| `acceptance.md` | Integrator | verdict and gaps, checked against the trace matrix |
 | `questions.md` | `unknown` tool | `UNKNOWN-n` with the default the agent assumed |
 | `reviews/<stage>.md`, `handoffs/<stage>.md` | Reviewer, stage authors or runtime | verdict, and a short summary for the next stage |
-| `status.md`, `trace.md`, `summary.md/json`, `tests-last.md` | runtime | resume state, traceability table, metrics |
+| `status.md`, `trace.md`, `summary.md/json`, `tests-last.md`, `history/` | runtime | resume state, traceability table, metrics, last test output, earlier versions of design files |
 | `changes/<node>.log` | runtime | per-agent change log lines with role and reason |
+| `.factory/reports/` (workspace level) | runtime | `DELIVERY_REPORT.md`, `trace-matrix.md`, `quality.md`, `security.md` of the latest run |
+| `.factory/changerequests.md` (workspace level) | runtime | `CR-n` records of iterate mode |
+
+Files the factory puts in the project itself: source and `tests/` (Developers, Tester), `README.md` and `docs/usage.md` (Writer), `CHANGELOG.md`, `VERSION`, `RELEASE_NOTES.md`, `Makefile`, `scripts/run.sh`, CI config and the manifest version (DevOps, runtime), and `DELIVERY_REPORT.md` at the project root.
 
 An entry is `### ID: title`, then `key: value` field lines, then free text. The parser is hand written (no YAML). Why Markdown files instead of chat history:
 
@@ -41,7 +51,22 @@ An entry is `### ID: title`, then `key: value` field lines, then free text. The 
 
 ## Fixed control flow, dynamic overlap
 
-The stage order is declared in the factory config and never decided by an agent: requirements, design, coding, testing, debugging, documentation, with a Reviewer gate after each stage. The pipeline is a dependency graph (`graph.py`). The scheduler (`scheduler.py`, a pure state machine) starts every node whose dependencies are done, up to a cap (default 3). Only the overlap is dynamic:
+The stage order is declared in the factory config and never decided by an agent, with a Reviewer gate after each stage. The ten default stages are:
+
+| # | Stage | Who | What it produces |
+|---|---|---|---|
+| 1 | requirements | Analyst | `spec.md` |
+| 2 | design | Architect | `design.md`, `tasks.md` |
+| 3 | coding | Developers (parallel) | source files |
+| 4 | testing | Tester, runtime | `tests/`, `tests.md`, the test run |
+| 5 | debugging | Debugger | fixes, bounded at 5 rounds |
+| 6 | documentation | Writer | README, `docs/usage.md`, `docs.md` |
+| 7 | quality | runtime, Reviewer | lint output, `code-review.md` |
+| 8 | security | runtime scan, SecurityAuditor | `security.md`, scan report |
+| 9 | release | DevOps | `CHANGELOG.md`, `VERSION`, `RELEASE_NOTES.md`, `Makefile`, CI, `scripts/run.sh`, `release.md` |
+| 10 | acceptance | runtime, Integrator | trace matrix, `acceptance.md`, `DELIVERY_REPORT.md` |
+
+`CLASSIC_STAGES` (the first six) remains available. Stage order is validated against prerequisites (`PREREQS` in `config.py`): a stage may be removed but not moved ahead of what it needs. The pipeline is a dependency graph (`graph.py`). The scheduler (`scheduler.py`, a pure state machine) starts every node whose dependencies are done, up to a cap (default 3). Only the overlap is dynamic:
 
 - Developer tasks without a dependency between them run in parallel.
 - The Tester writes tests from the requirements and the interface signatures while Developers code. The Writer drafts docs from the design.
@@ -53,15 +78,18 @@ Other parallel safeguards: a global limiter on in-flight model calls, exponentia
 
 ## Roles and enforcement
 
-| Role | May write | Tools |
-|---|---|---|
-| Analyst | `spec.md`, its handoff | read, write, unknown |
-| Architect | `design.md`, `tasks.md`, its handoff | read, write, unknown |
-| Developer | the files its TASK owns (never `tests/`, `docs/`, `.factory/`, `.agent/`) | all six |
-| Tester | `tests/**`, `tests.md`, its handoff | read, write, edit, shell |
-| Debugger | owned files of the failing tasks, never `tests/` | all six |
-| Writer | `docs/**`, `README.md`, `docs.md`, its handoff | read, write, edit |
-| Reviewer | `reviews/<stage>.md` for its stage only | read, write |
+| Role | May write | Tools | Max steps |
+|---|---|---|---|
+| Analyst | `spec.md`, its handoff | read, write, unknown | |
+| Architect | `design.md`, `tasks.md`, its handoff | read, write, unknown | |
+| Developer | the files its TASK owns (never `tests/`, `docs/`, `.factory/`, `.agent/`) | all six | |
+| Tester | `tests/**`, `tests.md`, its handoff | read, write, edit, shell | |
+| Debugger | owned files of the failing tasks, never `tests/` | all six | |
+| Writer | `docs/**`, `README.md`, `docs.md`, its handoff | read, write, edit | |
+| Reviewer | `reviews/<stage>.md` for its stage, `code-review.md` in the quality stage | read, write | 16 |
+| SecurityAuditor | `security.md`, its handoff | read, write, unknown | 12 |
+| DevOps | release files only (`CHANGELOG.md`, `VERSION`, `RELEASE_NOTES.md`, `Makefile`, `scripts/**`, CI config, `release.md`) | read, write, edit, unknown | 15 |
+| Integrator | `acceptance.md`, its handoff | read, write | 12 |
 
 Enforcement is in code: the tool registry of a role contains only its tools, `PermissionGate(scope=...)` rejects out-of-scope writes before any prompt (a user `deny` still wins, the scope can only narrow), and the run directory is ownership checked. `run_shell` cannot be path scoped, so a detective audit compares workspace hashes at the start and end of each stage window and fails the stage on writes outside every active role's scope (see `docs/security.md` for the limits).
 
@@ -73,7 +101,7 @@ The debug loop is `test -> debug -> retest`, **capped at 5 rounds** (`debug_max_
 
 ## Models and configuration
 
-The `factory` object in the global `config.json` sets `concurrency`, `debug_max_rounds`, `checkpoints`, `stages`, `backoff` and `roles`. Each role may set `model`, `api_base`, `api_key_env` (the name of an environment variable, never a key) and `max_steps`, and falls back to the global model. JSON in the existing config file was chosen over a new TOML file because Python 3.10 has no `tomllib`, and one file keeps one precedence rule. A workspace `.agent/factory.json` may only tune `concurrency`, `max_corrections`, `max_revisions`, `debug_max_rounds`, checkpoints (on only) and `roles.<R>.max_steps`, so a cloned repository cannot redirect keys or loosen scopes.
+The `factory` object in the global `config.json` sets `concurrency`, `debug_max_rounds`, `checkpoints`, `stages`, `token_budget`, `min_call_interval_s`, `backoff` and `roles`. Each role may set `model`, `api_base`, `api_key_env` (the name of an environment variable, never a key), `max_steps` and `token_budget`, and falls back to the global model. JSON in the existing config file was chosen over a new TOML file because Python 3.10 has no `tomllib`, and one file keeps one precedence rule. A workspace `.agent/factory.json` may only tune `concurrency`, `max_corrections`, `max_revisions`, `debug_max_rounds`, checkpoints (on only) and `roles.<R>.max_steps` and `token_budget`, so a cloned repository cannot redirect keys or loosen scopes.
 
 ```json
 {"factory": {"concurrency": 3, "debug_max_rounds": 5,
@@ -82,13 +110,41 @@ The `factory` object in the global `config.json` sets `concurrency`, `debug_max_
             "Reviewer": {"model": "openai/model-b"}}}}
 ```
 
-## Metrics and report
+## Stacks
+`stacks.py` holds four profiles: `python-cli`, `python-api`, `static-web` and `node`. Each gives the Architect a layout, the manifest and the run, test and lint commands. Choose one with `--stack`, the IDE selector, or `auto` (the Architect decides). The choice travels to the Architect as a `Target stack:` line in the idea. `design.md` ends with a `## Run commands` block (`stack`, `install_command`, `test_command`, `run_command`, `smoke_command`, `lint_command`) that the runtime parses. Commands must match an allow-list of prefixes (`pytest`, `python -m pytest|unittest|http.server|build`, `node --test|--check`, `npm test|run|install`, `ruff check`, `mypy`) and contain no shell metacharacters. `install_command` is not run automatically. Node stacks need Node on the machine, and the black-box script skips them with a note if it is missing.
 
-`summary.json` (schema version 1) and `summary.md` hold wall time, per-stage seconds, model calls and tokens per role (`null` when the provider reports no usage), retries, debug rounds, test pass rate (`null` when the output cannot be parsed), corrections, revisions, failed and skipped nodes, unresolved UNKNOWNs and the list of changes with role and reason. A single-agent run and a factory run can be compared from these numbers. The CLI prints the same data as the final report.
+## Delivery checks (`delivery.py`, no model calls)
+- **Security scan**: secret patterns, `shell=True`, `os.system`, `os.popen`, `eval`, `exec` and JS `child_process.exec`, `eval` and `new Function` (high severity when the call interpolates data; `nosec` or `factory-ignore` on the line suppresses), dependency smells in `requirements*.txt` and `package.json`, and permission smells (`chmod 777`, TLS verification off, committed `.env`). The SecurityAuditor reads the scan and writes `security.md`; it cannot invent files.
+- **Quality**: lint output where the tool exists (`ruff` and `mypy` are optional and skipped when absent) and a Reviewer pass that writes `code-review.md`.
+- **Release**: `CHANGELOG.md`, `VERSION` and `RELEASE_NOTES.md` are checked mechanically and the version must match `x.y.z`. The factory never creates a git tag.
+- **Acceptance**: the runtime builds the requirement to design to task to test to doc matrix (`trace.md`, `.factory/reports/trace-matrix.md`). The Integrator may not write an accepted verdict when the matrix has gaps. `DELIVERY_REPORT.md` lists what was built, files, how to run, test results, findings and gaps.
+
+## Resilience
+Provider errors map to short codes with a resume hint (`errors.py`). `Retry-After` is honored (capped at the backoff limit), a timeout is retried once, calls can be spaced with `min_call_interval_s`, and a step limit or token budget stops one role cleanly. Per-stage retries and model wait time appear in the summary.
+
+## Metrics and report
+`summary.json` (`schema_version` 2) and `summary.md` hold the fields below. The CLI prints the same data as the final report. A single-agent run and a factory run can be compared from these numbers.
+
+| Field | Meaning |
+|---|---|
+| `run_id`, `idea`, `outcome`, `exit_code` | identity and result (`passed`, `debug_limit`, failed stage, aborted) |
+| `started`, `ended`, `wall_seconds`, `stage_seconds` | timing |
+| `calls.total`, `calls.per_role` | model calls |
+| `tokens.total`, `tokens.per_role`, `tokens.complete` | tokens (`null` for a role when the provider reports no usage) |
+| `models` | model used by each role |
+| `debug.rounds`, `debug.max_rounds`, `debug.outcome` | debug loop state |
+| `tests.passed/failed/errors/total/pass_rate/command/exit_code` | last test run (`pass_rate` is `null` when the output cannot be parsed) |
+| `failed_tasks`, `skipped_tasks`, `unresolved_unknowns` | lists of IDs |
+| `retries.total`, `retries.per_role`, `per_stage_retries` | provider retries |
+| `corrections`, `revisions` | validator corrections and Reviewer revisions per stage |
+| `resumed`, `scope_violations` | resume flag, out-of-scope shell writes found |
+| `parallelism.max_observed/avg/overlap_seconds` | measured overlap |
+| `time.wall/model_wait/queue` | where time went |
+| `token_budgets`, `changes`, `stages` | budgets, change list with role and reason, stage list |
 
 ## Offline demo and tests
 
-`--stub` runs scripted agents (`stub_scripts.py`) that build a small text statistics project. The first design the Architect writes cites a requirement that does not exist, so the demo shows the validator rejecting an output and the agent correcting it. Tests use the same scripts with barriers to prove overlap and the cap without sleeping.
+`--stub` runs scripted agents (`stub_scripts.py`) that build a small text statistics project through all ten stages. The first design the Architect writes cites a requirement that does not exist, so the demo shows the validator rejecting an output and the agent correcting it. Tests use the same scripts with barriers to prove overlap and the cap without sleeping.
 
 ## Iterate (maintenance) mode
 `agent factory iterate "<change request>" --workspace DIR [--run RUN_ID] [--force-base]` (or the Iterate button in the IDE Factory view) changes a project the factory already built. It exits with a clear message when the workspace has no `.factory/` or no finished base run.
@@ -100,10 +156,11 @@ The `factory` object in the global `config.json` sets `concurrency`, `debug_max_
 6. `trace.md` gets a `CR` column when any entry has a `cr` field, and `DELIVERY_REPORT.md` ends with a "Change request CR-n" section (affected IDs, tasks re-run and kept, regression result).
 If the request changes no requirement, design entry or task, the run records an `UNKNOWN` ("no change needed") and refreshes quality, security and documentation only. Tests: `tests/test_factory_iterate.py`.
 
+`scripts/blackbox_factory.py` runs the stub factory once per stack and checks the generated project from outside (its own tests, lint, `scripts/run.sh` answering a real HTTP request, delivery artifacts, iterate, the 5-round cap). See `docs/TESTING.md`.
 ## Known limits
 
 - Reads are not scoped: an agent may `read_file` any workspace file.
 - The shell audit is detective, not preventive, and cannot attribute a write to one parallel agent.
-- Resume re-runs the Reviewer of a stage that was waiting at a checkpoint.
-- Resume does not restore metrics totals: tokens and calls spent before the interruption are not counted in the resumed run's summary, so resumed runs undercount and should not be used for single-agent vs factory comparison.
-- Live behavior depends on the model's tool-calling quality; tests use scripted providers.
+- Resume restores the metric totals and reuses a finished review. The `resumed` flag in the summary marks such runs.
+- The live pipeline graph after a reconnect is rebuilt from the last `graph_updated` event.
+- Live behavior depends on the model's tool-calling quality; tests use scripted providers. One live run (python-cli, one model) passed; see `docs/TESTING.md`.

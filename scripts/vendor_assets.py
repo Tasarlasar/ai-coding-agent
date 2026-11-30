@@ -3,6 +3,15 @@
 Usage: python scripts/vendor_assets.py
 
 The IDE ships these files in the repository, so users and CI need no Node. Pinned versions below.
+What is vendored, all from the pinned monaco-editor release unless noted:
+  - the Monaco core (loader, editor.main.js/css, workerMain.js, codicon.ttf),
+  - every file under min/vs/basic-languages (syntax highlighting for all languages),
+  - the language services for json, css, html and typescript/javascript (min/vs/language/<lang>/*.js); they
+    produce the problem markers shown in the Problems panel,
+  - xterm.js and its fit addon (@xterm/xterm, @xterm/addon-fit).
+Python files get problem markers from the server (POST /api/check/python, ast only), not from Monaco.
+Only these files are copied (total size must stay under BUDGET). Licenses are copied next to each package.
+To bump a version: change PACKAGES, run the script with network access, rerun scripts/ui_check.py, commit.
 The script fails (and writes nothing) when npm or the registry is unavailable, or when the copied
 files exceed the size budget.
 """
@@ -93,7 +102,9 @@ def main() -> int:
     for name, version in PACKAGES.items():
         lic = "MIT" if name != "monaco-editor" else "MIT"
         lines.append(f"| {name} | {version} | {sha256(tarballs[name])} | {lic} |")
-    lines += ["", f"Total size of copied files: {total} bytes."]
+    lines += ["", "Contents: the Monaco core files listed in `scripts/vendor_assets.py`, all `basic-languages`, and the",
+              "json, css, html and typescript language services (monaco-editor only); xterm.js and its fit addon.",
+              "", f"Total size of copied files: {total} bytes."]
     (staging / "VERSIONS.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if DEST.exists():
         shutil.rmtree(DEST)

@@ -1,6 +1,6 @@
 # Build Your Own AI Coding Agent
 
-A personal AI coding agent for the terminal, written in Python. It runs the basic agentic loop (model call, tool call, observe, repeat) and adds the pieces that make it usable on real projects: a mandatory workspace directory, per-operation permissions, per-task context management and a compact change log. It works with any model that LiteLLM supports, using your own API key, and with OpenAI-compatible endpoints through `--api-base`.
+A personal AI coding agent for the terminal, written in Python, with an agentic software factory and a local web IDE built on it. It runs the basic agentic loop (model call, tool call, observe, repeat) and adds the pieces that make it usable on real projects: a mandatory workspace directory, per-operation permissions, per-task context management and a compact change log. It works with any model that LiteLLM supports, using your own API key, and with OpenAI-compatible endpoints through `--api-base`.
 
 The design is inspired by Claude Code, GitHub Copilot and Cursor Agent, and follows a Kiro-style task flow: understand, inspect, plan, execute, verify, report.
 
@@ -14,6 +14,8 @@ The design is inspired by Claude Code, GitHub Copilot and Cursor Agent, and foll
 - **Permissions.** Each category (`read`, `write`, `edit`, `shell`) is `allow`, `ask` or `deny`, set globally or for one directory, from an in-CLI `/config` menu.
 - **Per-task context management.** Each task starts with a fresh history plus a short project summary. Large tool outputs are truncated, old bulky results are replaced by stubs, and the history is summarized when it nears the token budget.
 - **Token-efficient change log.** The runtime writes one line per successful write or edit (path and a one-sentence reason) to `<workspace>/.agent/changelog.log`, with no extra model call, and prints a summary of at most 15 lines after each task.
+- **Software factory (Project 2).** Ten SDLC stages, nine role agents plus a Reviewer, Markdown ground truth, parallel execution, per-role models, checkpoints, a 5-round debug loop and an iterate mode. See below.
+- **Web IDE (Project 2).** A VS Code style local IDE with editor, terminal, git, agent chat and the factory dashboard. See below.
 - **Offline tests.** A scripted `FakeProvider` lets the whole loop be tested without network access.
 
 ## Architecture
@@ -37,7 +39,8 @@ One task runs as follows. The loop sends the history and tool schemas to the pro
 See `docs/design-decisions.md` for the alternatives considered and why each choice was made, and `docs/security.md` for the limits of the safeguards.
 
 ## Factory (Project 2)
-`python -m agent factory "<idea>" --workspace DIR` runs a team of role agents (Analyst, Architect, Developer, Tester, Debugger, Writer, plus a Reviewer that gates each stage) over a fixed pipeline: requirements, design, coding, testing, debugging, documentation. The agents communicate only through Markdown files in `<workspace>/.factory/runs/<run-id>/` (a spec with stable IDs `REQ-n`, `DES-n`, `TASK-n`, `TEST-n`, `DOC-n`, validated mechanically), which keeps each agent's context small and reduces hallucination. Independent tasks run in parallel (default 3 at once), the Tester and Writer work while the Developers code, and a human checkpoint follows requirements and design by default. The debug loop stops after 5 rounds. To change a finished project later, use `python -m agent factory iterate "<change request>" --workspace DIR`: it records a `CR-n`, updates the Markdown ground truth incrementally, re-runs only the affected tasks, tests and docs, appends to `CHANGELOG.md` and bumps the version. See `docs/factory-design.md`.
+`python -m agent factory "<idea>" --workspace DIR` runs a team of role agents over a fixed pipeline of ten stages: requirements, design, coding, testing, debugging, documentation, quality, security, release and acceptance. Roles: Analyst, Architect, Developer, Tester, Debugger, Writer, SecurityAuditor, DevOps, Integrator, and a Reviewer that gates each stage. The agents communicate only through Markdown files in `<workspace>/.factory/runs/<run-id>/` (a spec with stable IDs `REQ-n`, `DES-n`, `TASK-n`, `TEST-n`, `DOC-n`, validated mechanically), which keeps each agent's context small and reduces hallucination. Independent tasks run in parallel (default 3 at once), the Tester and Writer work while the Developers code, and a human checkpoint follows requirements and design by default. The debug loop stops after 5 rounds. Besides the code and tests, a run leaves a README and docs, a `CHANGELOG.md`, `VERSION`, `RELEASE_NOTES.md`, a `Makefile`, CI config, `scripts/run.sh`, and `DELIVERY_REPORT.md` with a requirement-to-test trace matrix, quality findings and a security scan. Four stacks are supported (`python-cli`, `python-api`, `static-web`, `node`; `--stack auto` lets the Architect choose). See `docs/factory-design.md`.
+
 Offline demo (no model, no key; needs pytest in the same environment):
 ```
 .venv/bin/python -m agent factory "text statistics tool" --workspace "$(mktemp -d)" --stub --yes-checkpoints
@@ -46,32 +49,51 @@ Against any OpenAI-compatible endpoint (a local server or a hosted API):
 ```
 export AGENT_API_KEY=...
 .venv/bin/python -m agent factory "a todo command line tool" --workspace ~/projects/demo \
-    --api-base http://localhost:8000/v1 --model openai/<model-id>
+    --api-base http://localhost:8000/v1 --model openai/<model-id> --stack python-cli
 ```
-Useful flags: `--concurrency N` (1 to 8), `--debug-rounds N` (1 to 20), `--yes-checkpoints`, `--resume RUN_ID`, `--git-commits`, `--test-command CMD`, `--grant write,edit,shell`. Per-role models go in the global config (`factory.roles`, see `docs/factory-design.md`). Add `.factory/` to the `.gitignore` of your project. Each run writes `summary.json` and `summary.md` with time, tokens, calls, debug rounds and the test pass rate.
-## IDE (Project 2)
-`python -m agent ide --workspace DIR` starts a local web IDE and opens it in your browser (add `--stub` for an offline demo with scripted agents, `--no-browser` to only print the link). It has a file explorer, a Monaco editor with tabs, per-hunk accept/reject of agent changes, an integrated terminal, an agent chat with permission dialogs wired to the same permission gate as the CLI, a factory panel with a live pipeline graph and checkpoint approval, a settings page that replaces `/config`, an activity viewer, light and dark themes, and keyboard shortcuts (`Ctrl/Cmd+S` save, `Ctrl/Cmd+P` open file, `Ctrl/Cmd+Shift+P` commands, ``Ctrl+` `` terminal, `Ctrl/Cmd+L` chat).
+Useful flags: `--stack {auto,python-cli,python-api,static-web,node}`, `--concurrency N` (1 to 8), `--debug-rounds N` (1 to 20), `--yes-checkpoints`, `--resume RUN_ID`, `--git-commits`, `--test-command CMD`, `--grant write,edit,shell`, `--max-steps N`. Per-role models go in the global config (`factory.roles`). Add `.factory/` to the `.gitignore` of your project. Each run writes `summary.json` and `summary.md` with time, tokens, calls, debug rounds and the test pass rate.
 
-Security: the server binds `127.0.0.1` only (no option to change it), requires a random per-launch token (exchanged for an `HttpOnly` `SameSite=Strict` cookie), checks `Host` and `Origin`, sends a strict Content-Security-Policy, limits request sizes, routes every file path through the symlink-safe workspace check, and never sends API keys to the browser. The terminal and agent shell follow the `shell` permission. Node is not needed to run the IDE; the Monaco and xterm.js assets are vendored (`scripts/vendor_assets.py` refreshes them). Browser check: `python scripts/ui_check.py` (Playwright in `/tmp`). See `docs/ide-design.md`.
+### Iterate mode (change an existing project)
+```
+.venv/bin/python -m agent factory iterate "add a --top option to the report" --workspace DIR [--run RUN_ID] [--stub]
+```
+Records `CR-n` in `.factory/changerequests.md`, updates the Markdown ground truth incrementally (existing IDs are kept), re-runs only the affected tasks, tests and docs, adds a section to `CHANGELOG.md` and bumps the minor version. It stops with a clear message if the workspace has no finished factory run. The IDE has an Iterate button for the same thing.
+
+## IDE (Project 2)
+`python -m agent ide --workspace DIR` starts a local web IDE and opens it in your browser (add `--stub` for an offline demo with scripted agents, `--no-browser` to only print the link; the first start takes several seconds because LiteLLM is imported). The look and keyboard model follow VS Code:
+- Activity bar with Explorer, Search, Source Control (real git: status, diff, stage, commit, discard), Run and Factory, Agent Chat and Settings; resizable side bar and bottom panel; status bar.
+- Explorer with file icons, inline create and rename (F2), drag and drop, delete confirmation and external-change polling.
+- Monaco editor with preview and pinned tabs, split editor groups, breadcrumbs, minimap, find and replace, and problem markers (JSON, CSS, HTML, JS/TS from Monaco, Python syntax from the server).
+- Quick open (`Ctrl/Cmd+P`) and command palette (`Ctrl/Cmd+Shift+P`) with fuzzy matching, `:` go to line, `@` symbols, `#` search in files. Dark Modern and Light Modern themes. Zen mode.
+- Integrated terminal (xterm.js on a PTY, macOS and Linux), Problems, Output, Changes and Factory panels.
+- Agent Chat: collapsed step groups, tool cards, inline permission cards (Allow once, Always, Deny), per-hunk Accept/Reject of agent writes, `#file` context chips, model picker.
+- Factory view: idea box, stack, concurrency and debug-round controls, live pipeline graph, stage tree, checkpoint approval, metrics, Iterate, resume.
+- A Settings editor (user and workspace scope) that replaces `/config`, and an Activity viewer of every agent write.
+
+Security: the server binds `127.0.0.1` only (no option to change it), requires a random per-launch token (exchanged for an `HttpOnly` `SameSite=Strict` cookie), checks `Host` and `Origin`, sends a Content-Security-Policy, limits request sizes, routes every file path through the symlink-safe workspace check, and never sends API keys to the browser. The terminal and agent shell follow the `shell` permission. Node is not needed to run the IDE; the Monaco and xterm.js assets are vendored at pinned versions (see Vendored assets below). See `docs/ide-design.md`, `docs/USER_GUIDE.md` and `docs/security.md`.
 
 ![Editor](docs/images/ide-editor.png)
 ![Factory](docs/images/ide-factory.png)
 
+### Vendored assets
+The IDE ships Monaco editor 0.52.2 (core, all basic-language grammars, and the json, css, html and typescript language services), xterm.js 5.5.0 and @xterm/addon-fit 0.10.0, all MIT, about 12 MB, under `agent/ide/static/vendor/`. `scripts/vendor_assets.py` pins the versions and regenerates `VERSIONS.md` with tarball checksums. Only maintainers need Node and npm, and only to refresh them.
+
 ### Factory and IDE configuration
-Factory settings live under a `factory` key in the global `config.json`: `concurrency` (default 3), `debug_max_rounds` (default 5), `checkpoints` (default after requirements and design), `stages`, and `roles`. Each role can set `model`, `api_base`, `api_key_env` (the name of an environment variable, never the key itself) and `max_steps`; unset roles use the global model.
+Factory settings live under a `factory` key in the global `config.json`: `concurrency` (default 3), `debug_max_rounds` (default 5), `checkpoints` (default after requirements and design), `stages`, `token_budget`, `min_call_interval_s`, `backoff` and `roles`. Each role can set `model`, `api_base`, `api_key_env` (the name of an environment variable, never the key itself), `max_steps` and `token_budget`; unset roles use the global model.
 ```json
 {"factory": {"concurrency": 3, "debug_max_rounds": 5,
   "roles": {"Developer": {"model": "openai/model-a", "api_base": "http://localhost:8000/v1", "api_key_env": "DEV_KEY"},
             "Tester": {"model": "openai/model-b"}}}}
 ```
-A workspace `.agent/factory.json` can only tune concurrency, correction and revision limits, debug rounds, turn checkpoints on, and role step limits. It cannot change models, endpoints, stages, the test command or switch checkpoints off, so a cloned repository cannot redirect keys or loosen scopes. The IDE settings page edits the same files (global or workspace scope) and shows keys as set or unset only.
+A workspace `.agent/factory.json` can only tune concurrency, correction and revision limits, debug rounds, turn checkpoints on, and role step and token limits. It cannot change models, endpoints, stages, the test command or switch checkpoints off, so a cloned repository cannot redirect keys or loosen scopes. The IDE settings page edits the same files (global or workspace scope) and shows keys as set or unset only.
+
 ### Factory and IDE security
 - Role path scopes are enforced in code: Analyst and Architect write only inside `.factory/`, the Tester only `tests/` (and its index), the Writer only `docs/` and the README, Developers only the files their task owns. Out-of-scope writes are refused before the permission prompt, and a shell command that changes files outside the scope fails the stage.
 - Tasks that own the same file never run together, and concurrent git commits share one lock.
-- The IDE binds `127.0.0.1`, needs the per-launch token, checks `Host`/`Origin`, sends a CSP, and uses the same path safety and permission gate as the CLI. Details: `docs/security.md` and `docs/ide-design.md`.
+- The IDE binds `127.0.0.1`, needs the per-launch token, checks `Host`/`Origin`, sends a CSP, and uses the same path safety and permission gate as the CLI. Wrong-token guesses are throttled without locking out the valid launch link. The CSP keeps `style-src 'unsafe-inline'` because Monaco and xterm.js need it. Details: `docs/security.md`.
 ## Install
 
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer (verified on 3.12 and 3.14; see Testing).
 
 ```
 python -m venv .venv
@@ -179,20 +201,22 @@ agent/
     __init__.py     Provider interface, Response, ToolCall, ProviderError
     litellm_provider.py  LiteLLM backend (the only litellm import)
     fake.py         Scripted provider for offline tests
-  factory/          Factory: roles, validator, scheduler, runner, CLI, stub scripts
-tests/              pytest suite (offline)
-scripts/e2e_check.py  Offline end-to-end check with a stub provider
-docs/               design-decisions.md, security.md, factory-design.md
+  factory/          Factory: roles, validator, scheduler, runner, stacks, delivery checks, iterate, CLI, stub scripts
+  ide/              Web IDE: aiohttp server, git, terminal, chat and factory bridge, static/ frontend
+tests/              pytest suite (offline) and tests/js node tests
+scripts/            e2e_check.py, blackbox_factory.py, ui_check.py, vendor_assets.py
+docs/               design, security, user guide, testing, report and submission material
 ```
 
 ## Testing
-
 ```
-.venv/bin/python -m pytest -q
-.venv/bin/python scripts/e2e_check.py
+.venv/bin/python -m pytest -q                                   # 609 passed, 1 skipped (about 96 s)
+.venv/bin/python scripts/e2e_check.py                           # 38/38 checks
+IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs      # 74 passed (needs Node)
+.venv/bin/python scripts/blackbox_factory.py                    # 124/124 checks, all four stacks (about 22 s)
+.venv/bin/python scripts/ui_check.py                            # 180 PASS, 0 FAIL (about 70 s; needs Playwright)
 ```
-
-Both run offline and need no API key (402 tests pass, 1 is skipped when the host has no non-loopback address; the e2e script has 34 checks). CI runs them (plus the node tests) on Python 3.12 and 3.14, the versions verified; 3.10 is the declared minimum and is only syntax-checked. The browser check is an opt-in manual workflow input. `python scripts/ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency) and regenerates `docs/images/`.
+The first, second and fourth run offline and need no API key. The skipped test needs a non-loopback network address. CI runs pytest, e2e and the node tests on Python 3.12 and 3.14, the versions verified. Python 3.10 is the declared minimum and was only syntax-checked, and 3.11 and 3.13 were not run. `ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency), rewrites the screenshots in `docs/images/` and is an opt-in manual CI job. The numbers above were measured on 2026-11-30 on macOS with Python 3.14.8 and Node 26. See `docs/TESTING.md` for what each suite covers and what is not verified.
 
 Manual smoke checks that need a terminal (and, for the last item, a real model):
 
@@ -208,12 +232,15 @@ Manual smoke checks that need a terminal (and, for the last item, a real model):
 - Output is not streamed; a reply appears once the model call finishes.
 - Context summarization can lose detail. The change log on disk keeps the record of changes.
 - Token counts are estimated at about four characters per token unless the provider reports usage.
-- Tested with a scripted provider; behavior with a given real model depends on that model's tool-calling quality.
+- Tested mostly with scripted providers. One live factory run passed (Python CLI stack, `openai/claude-sonnet-4.5` through an OpenAI-compatible gateway, 1,177 s, 1.48 M tokens, 1 of 5 debug rounds used). No other model, stack or iterate run was tried live, and results depend on the model's tool-calling quality.
+- The IDE was exercised only in headless Chromium on macOS. Firefox, Safari and Windows are untested, and the integrated terminal needs a POSIX PTY, so it does not work on Windows.
+- Hunk review of agent writes happens after the write: reject restores the file, it does not stop the write. This applies to chat and factory writes alike.
+- Factory role scopes for `run_shell` are detective (a hash audit at the end of a stage), not preventive.
+- Generated projects install no dependencies automatically; test, lint and run commands are limited to an allow-list.
 
 ## Roadmap
 
 - Streaming output.
-- Sub-agents for parallel or isolated work.
 - A network permission category.
 - A sandboxed shell tool.
 - Optional richer terminal UI.
@@ -223,6 +250,9 @@ Manual smoke checks that need a terminal (and, for the last item, a real model):
 - `docs/design-decisions.md`: choices and tradeoffs
 - `docs/security.md`: safeguards and their limits
 - `docs/factory-design.md`: the agentic software factory
+- `docs/ide-design.md`: the web IDE
+- `docs/USER_GUIDE.md`: task-oriented walkthrough with screenshots
+- `docs/TESTING.md`: what is tested and how, with measured counts
 - `docs/REPORT.md`, `docs/VIDEO_GUIDE.md`, `docs/SLIDES.md`, `docs/SUBMISSION.md`: submission material (technical report, video walkthrough guide, slides, checklist)
 
 ## License
