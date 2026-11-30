@@ -192,7 +192,7 @@ docs/               design-decisions.md, security.md, factory-design.md
 .venv/bin/python scripts/e2e_check.py
 ```
 
-Both run offline and need no API key (402 tests pass, 1 is skipped when the host has no non-loopback address; the e2e script has 34 checks). CI runs them on Python 3.10 to 3.13. `python scripts/ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency) and regenerates `docs/images/`.
+Both run offline and need no API key (402 tests pass, 1 is skipped when the host has no non-loopback address; the e2e script has 34 checks). CI runs them (plus the node tests) on Python 3.12 and 3.14, the versions verified; 3.10 is the declared minimum and is only syntax-checked. The browser check is an opt-in manual workflow input. `python scripts/ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency) and regenerates `docs/images/`.
 
 Manual smoke checks that need a terminal (and, for the last item, a real model):
 

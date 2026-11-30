@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=62.3"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "agent-cli"
@@ -15,10 +15,8 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development",
 ]
 requires-python = ">=3.10"
@@ -31,7 +29,7 @@ agent = "agent.cli:main"
 packages = ["agent", "agent.providers", "agent.factory", "agent.ide"]
 
 [tool.setuptools.package-data]
-"agent.ide" = ["static/*.html", "static/css/*", "static/js/*", "static/vendor/**/*"]
+"agent.ide" = ["static/*.html", "static/css/**/*", "static/js/**/*", "static/vendor/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["blackbox: offline black-box factory run per stack (about 6 s each)"]
