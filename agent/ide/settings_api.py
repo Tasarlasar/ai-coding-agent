@@ -79,6 +79,15 @@ class SettingsService:
             "security": self.security_view(),
         }
 
+    def models(self) -> list[str]:
+        """Model names the chat picker may use: the global model plus per-role models. No keys, no env names."""
+        loaded = self.effective()
+        fs, _ = self.factory_settings()
+        names: list[str] = []
+        for name in [loaded.settings.model, *[fs.roles.get(r, {}).get("model") for r in ROLE_NAMES]]:
+            if isinstance(name, str) and name.strip() and name not in names and len(name) <= 200:
+                names.append(name)
+        return names
     def raw_files(self, scope: object) -> dict:
         """The settings file(s) of one scope as masked JSON text for the read-only JSON view."""
         if scope not in ("global", "workspace"):

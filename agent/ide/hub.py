@@ -12,8 +12,10 @@ from aiohttp import web
 
 from agent.factory.store import valid_run_id
 from agent.ide.security import MAX_WS_BYTES, TokenBucket
+from agent.ide.chatctx import ContextError
 from agent.textutil import clean_input
 
+STACKS = ("auto", "python-cli", "python-api", "static-web", "node")
 QUEUE_MAX = 2000
 MAX_INVALID = 3
 
@@ -199,12 +201,22 @@ class WsHub:
                 raise CommandError("invalid", "text must be 1 to 8000 characters")
             if not conn.chat_bucket.allow():
                 raise CommandError("rate_limited", "too many messages; wait a moment")
+            model = data.get("model")
+            if model is not None and not isinstance(model, str):
+                raise CommandError("invalid", "model must be a string")
             try:
-                return {"run_id": svc.chat.start(text.strip(), mode)}
+                return {"run_id": svc.chat.start(text.strip(), mode, data.get("context"), model)}
             except RuntimeError:
                 raise CommandError("busy", "another task is running") from None
+            except ContextError as exc:
+                raise CommandError("bad_context", str(exc)) from None
             except ValueError as exc:
                 raise CommandError("invalid", str(exc)) from None
+        elif type_ == "chat.reset":
+            try:
+                svc.chat.reset()
+            except RuntimeError:
+                raise CommandError("busy", "stop the running task first") from None
         elif type_ == "chat.stop":
             svc.chat.stop()
         elif type_ == "permission.answer":
@@ -218,6 +230,11 @@ class WsHub:
             return self._factory_start(type_, data)
         elif type_ == "factory.stop":
             svc.factory.stop()
+        elif type_ == "factory.pause":
+            if not isinstance(data.get("paused"), bool):
+                raise CommandError("invalid", "paused must be true or false")
+            if not svc.factory.set_paused(data["paused"]):
+                raise CommandError("not_found", "no factory run is active")
         elif type_ == "checkpoint.resolve":
             note = data.get("note", "")
             if not isinstance(note, str) or len(note) > 1000:
@@ -260,8 +277,11 @@ class WsHub:
             idea = data.get("idea")
             if not isinstance(idea, str) or not 1 <= len(idea.strip()) <= 4000:
                 raise CommandError("invalid", "idea must be 1 to 4000 characters")
+            stack = data.get("stack", "auto")
+            if stack not in STACKS:
+                raise CommandError("invalid", "stack must be one of " + ", ".join(STACKS))
             return {"run_id": svc.factory.start(idea, opt("concurrency", 1, 8), opt("debug_rounds", 1, 20),
-                                                data.get("yes_checkpoints") is True, review_mode=mode)}
+                                                data.get("yes_checkpoints") is True, review_mode=mode, stack=stack)}
         except RuntimeError:
             raise CommandError("busy", "another task is running") from None
         except ValueError as exc:

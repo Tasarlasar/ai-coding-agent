@@ -1,6 +1,7 @@
 // Editor area: editor groups (one Monaco instance each), tabs, breadcrumbs. Models are shared per path, so a split shows live edits.
 // Tab/group bookkeeping is pure and lives in lib/tabs-logic.js; this module wires it to the DOM and Monaco.
 import { api } from './api.js';
+import { decorateArtifact, scrollToId } from './factory-links.js';
 import { $, clear, h, modalOpen, showModal, toast } from './dom.js';
 import { breadcrumbs, cursorLabel, keyAction, languageLabel } from './lib/editor-logic.js';
 import * as T from './lib/tabs-logic.js';
@@ -243,7 +244,7 @@ function renderGroup(v, g) {
 }
 function drawPreview(v) {
   const m = v.path && models.get(v.path);
-  if (v.preview && m && /\.md$/.test(v.path)) { renderInto(clear(v.previewBox), m.getValue()); v.previewBox.classList.remove('hidden'); } else v.previewBox.classList.add('hidden');
+  if (v.preview && m && /\.md$/.test(v.path)) { renderInto(clear(v.previewBox), m.getValue()); decorateArtifact(v.previewBox, v.path, (target, id) => openArtifactTab(target, id)); v.previewBox.classList.remove('hidden'); } else v.previewBox.classList.add('hidden');
 }
 function renderTabBar(v, g) {
   const strip = clear(v.tabscroll);
@@ -363,6 +364,7 @@ export function activate(path) {
 }
 // opts.preview opens an italic preview tab; opts.focus moves the caret into the editor (default: yes unless preview).
 export async function openFile(path, line, opts = {}) {
+  if (app.revealEditor) app.revealEditor();
   const preview = !!opts.preview;
   if (!docs.has(path)) {
     let file;
@@ -373,6 +375,15 @@ export async function openFile(path, line, opts = {}) {
   apply(T.openTab(state, state.activeGroup, path, { preview }), { cleanup: false });
   if (opts.focus ?? !preview) focusEditor();
   if (line) editorApi.revealLine(line, opts.col, opts.len);
+}
+// Opens a read-only factory artifact as an editor tab, rendered as a preview (the toolbar button switches to the source).
+export async function openArtifactTab(path, scrollId) {
+  await openFile(path, undefined, { focus: false });
+  const v = views.get(state.activeGroup);
+  if (!v || v.path !== path || !/\.md$/.test(path)) return;
+  v.preview = true;
+  renderAll();
+  if (scrollId) setTimeout(() => scrollToId(v.previewBox, scrollId), 50);
 }
 export function pinFile(path) {
   const g = state.groups.find((x) => x.tabs.some((t) => t.path === path && t.preview));

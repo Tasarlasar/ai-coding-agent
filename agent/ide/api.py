@@ -231,6 +231,9 @@ def register(app: web.Application, server: "IdeServer") -> None:
         return web.json_response({"ok": True})
 
     @_guard
+    async def models_get(request: web.Request) -> web.Response:
+        return web.json_response({"models": ["default", *svc.settings.models()]})
+    @_guard
     async def usage(request: web.Request) -> web.Response:
         return web.json_response(svc.usage())
 
@@ -302,6 +305,7 @@ def register(app: web.Application, server: "IdeServer") -> None:
     app.router.add_post("/api/settings/api_key", settings_key)
     app.router.add_post("/api/settings/honor_loosening", settings_honor)
     app.router.add_get("/api/usage", usage)
+    app.router.add_get("/api/models", models_get)
     app.router.add_get("/api/activity", activity_get)
     app.router.add_get("/api/tree", tree)
     app.router.add_get("/api/file", file_get)

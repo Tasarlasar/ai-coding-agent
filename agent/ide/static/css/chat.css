@@ -1,0 +1,40 @@
+/* Agent chat: steps, tool cards, diff cards, permission prompts, chips, composer. */
+.msg.assistant { background: transparent; border: 0; padding: 4px 2px; white-space: normal; }
+.msg.assistant p { margin: 0 0 6px; }
+.steps { border: 1px solid var(--border); border-radius: 6px; }
+.steps-sum { cursor: pointer; padding: 4px 8px; color: var(--muted); font-size: 12px; user-select: none; }
+.steps-body { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px 6px; }
+.msg.tool { padding: 0; white-space: normal; }
+.tool-head { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; padding: 4px 8px; text-align: left; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.tool-state { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.msg.tool.run .tool-state { background: transparent; border: 2px solid var(--accent); border-top-color: transparent; animation: spin .8s linear infinite; }
+.msg.tool.ok .tool-state { background: var(--ok); } .msg.tool.fail .tool-state { background: var(--err); }
+.tool-path { color: var(--vscode-textLink-foreground, var(--accent)); text-decoration: none; }
+.tool-path:hover { text-decoration: underline; }
+.tool-err { color: var(--err); overflow: hidden; text-overflow: ellipsis; }
+.tool-body { padding: 4px 8px 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.tool-out { margin: 4px 0; padding: 6px; background: var(--bg3); border-radius: 4px; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.diffcard { padding: 0; border: 1px solid var(--border); background: var(--bg2); white-space: normal; }
+.diffcard .diff-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; flex-wrap: wrap; }
+.diffcard .hunk { margin: 4px 8px 8px; }
+.diffcard > .muted { padding: 0 8px 6px; font-size: 12px; }
+.msg.perm { border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--bg2)); white-space: normal; display: flex; flex-direction: column; gap: 6px; }
+.msg.perm:focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--accent)); }
+.perm-title { display: flex; align-items: center; gap: 8px; }
+.perm-prompt { margin: 0; padding: 6px; background: var(--bg3); border-radius: 4px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.perm-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 11px; }
+.msg.perm.resolved { padding: 4px 8px; border-color: var(--border); background: transparent; color: var(--muted); font-size: 12px; }
+.msg.perm.resolved.allowed .perm-line::before { content: "\2713  "; color: var(--ok); } .msg.perm.resolved.denied .perm-line::before { content: "\2715  "; color: var(--err); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; background: color-mix(in srgb, var(--accent) 22%, var(--bg3)); border-radius: 10px; padding: 1px 4px 1px 8px; font-size: 12px; font-family: var(--mono); }
+.msg.user .chip { background: color-mix(in srgb, currentColor 25%, transparent); padding-right: 8px; }
+.user-chips { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.chip-x { background: none; border: 0; padding: 2px; display: inline-flex; color: inherit; border-radius: 50%; }
+.chip-x:hover { background: color-mix(in srgb, currentColor 30%, transparent); }
+.composer { position: relative; }
+.suggest { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 4px; max-height: 220px; overflow: auto; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 20px var(--vscode-widget-shadow); z-index: 30; }
+.sg-item { display: flex; gap: 8px; padding: 3px 8px; cursor: pointer; font-family: var(--mono); font-size: 12px; } .sg-item.sel, .sg-item:hover { background: var(--accent); color: var(--accent-fg); }
+.sg-kind { color: var(--muted); width: 28px; flex: none; } .sg-item.sel .sg-kind { color: inherit; }
+.chat-hint { color: var(--warn); font-size: 12px; }
+#chat-model { max-width: 190px; }

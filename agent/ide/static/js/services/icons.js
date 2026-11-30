@@ -33,6 +33,12 @@ export const ICONS = {
   'split-right': ['M2 2.5h12v11H2z', 'M8 2.5v11'],
   'split-down': ['M2 2.5h12v11H2z', 'M2 8h12'],
   preview: ['M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z', 'M8 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 0 1 0-3z'],
+  clock: ['M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13z', 'M8 4.5V8l2.5 1.5'],
+  sync: ['M13 8a5 5 0 1 1-1.6-3.7', 'M13 2.5v3h-3'],
+  play: ['M4.5 2.5l8 5.5-8 5.5z'],
+  pause: ['M5 3v10', 'M11 3v10'],
+  stop: ['M3.5 3.5h9v9h-9z'],
+  send: ['M2 2l12 6-12 6 2-6z', 'M4 8h6'],
   remote: ['M2 8h12', 'M2 8l3-3', 'M2 8l3 3', 'M14 8l-3-3', 'M14 8l-3 3'],
 };
 export function icon(name, size = 16) {

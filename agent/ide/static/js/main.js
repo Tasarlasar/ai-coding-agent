@@ -1,19 +1,23 @@
 // Entry point: wires the panels, the socket and the shortcuts together.
 import { showActivity } from './activity.js';
 import { api } from './api.js';
-import { focusChat, mountChat, onChatEvent, restoreChat, stopChat } from './chat.js';
+import { focusChat, focusModel, mountChat, newChat, onChangeRecorded, onChatEvent, refreshModels, restoreChat, stopChat } from './chat.js';
 import { disposeDiffView, refreshChanges, renderChanges } from './diff.js';
-import { $, clear, h, toast } from './dom.js';
+import { $, clear, h, askText, toast } from './dom.js';
 import { activate, activeTab, closeActiveTab, cycleTab, editorApi, findInEditor, focusGroupNumber, gotoLine, onFsChanged, openFile, openPaths, renderTabs, restoreTabs, saveActive, splitEditor, statusActions } from './editor.js';
 import { explorerApi } from './explorer.js';
-import { applySnapshot, mountFactorySide, onFactoryEvent, renderFactoryView, unmountFactorySide } from './factory.js';
+import { applySnapshot, continueRun, mountFactorySide, onFactoryChange, onFactoryEvent, openArtifact, pauseRun, renderFactoryView, resolveCheckpoint, startRun, stopRun, unmountFactorySide } from './factory.js';
+import { mountFactoryPanel } from './panels/factory.js';
+import { mountOutput } from './panels/output.js';
+import { appendOutput } from './services/output.js';
+import { checkpointText } from './lib/factory-logic.js';
 import { disposeGitDiff, focusCommitBox, mountScm, unmountScm, commit as scmCommit, stageAll, unstageAll } from './views/scm.js';
 import { mountProblems } from './panels/problems.js';
 import { initProblems } from './services/problems.js';
 import * as git from './services/git.js';
 import { focusSearch, mountSearch, unmountSearch } from './search.js';
 import { pendingTotal, recordedToast, waitingToast } from './review.js';
-import { onPermissionRequest, onPermissionResolved, restorePermissions } from './permissions.js';
+import { onPermissionRequest, onPermissionResolved, restorePermissions, setPermissionShown } from './permissions.js';
 import { applyEditorPrefs, initSettings, showSettings } from './settings.js';
 import { initWelcome, markSeen, renderWelcome, wantWelcome } from './views/welcome.js';
 import { installShortcuts } from './shortcuts.js';
@@ -52,10 +56,41 @@ function setConn(status) {
 
 let chatRunning = false;
 function setChatRunning(on) { chatRunning = on; progress.set('chat', on); }
+function outputChat(ev) {
+  const d = ev.data || {};
+  const stamp = (ev.ts || '').slice(11, 19);
+  if (ev.type === 'chat_started') appendOutput('Agent', `${stamp} task started: ${d.text || ''}`);
+  else if (ev.type === 'tool_call') appendOutput('Agent', `${stamp} ${d.name} ${d.target || ''}`.trimEnd());
+  else if (ev.type === 'tool_result' && !d.ok) appendOutput('Agent', `${stamp}   failed: ${(d.preview || '').split('\n')[0].slice(0, 160)}`);
+  else if (ev.type === 'warning' || ev.type === 'error') appendOutput('Agent', `${stamp} ${ev.type}: ${d.message}`);
+  else if (ev.type === 'done') appendOutput('Agent', `${stamp} task ${d.outcome} after ${d.steps} step(s)`);
+}
+// Checkpoint approval banner above the editor, status bar item and activity bar badge.
+let cpKey = null;
+function renderCheckpointBanner() {
+  const f = store.get().factory;
+  const key = f.checkpoints.map((c) => c.checkpoint_id).join(',');
+  if (key === cpKey) return;
+  cpKey = key;
+  const banner = $('#cp-banner');
+  const c = f.checkpoints[0];
+  setBadge('factory', f.checkpoints.length);
+  setStatus('factory', f.checkpoints.length ? { icon: 'bell', text: `approval needed: ${c.stage}`, title: 'A factory checkpoint is waiting for you. Click to open it.', hidden: false } : { hidden: true });
+  const node = document.querySelector('[data-item=factory]');
+  if (node) node.classList.toggle('sb-warn', f.checkpoints.length > 0);
+  if (!c) { banner.className = 'banner cp hidden'; clear(banner); return; }
+  banner.className = 'banner cp';
+  clear(banner);
+  banner.append(h('span', { class: 'cp-text', text: checkpointText(c) }), h('span', { class: 'spacer' }),
+    ...(c.artifacts || []).slice(0, 3).map((a) => h('button', { class: 'small', type: 'button', text: a, onclick: () => openArtifact(a) })),
+    h('button', { class: 'small primary cpb-approve', type: 'button', text: 'Approve', onclick: () => resolveCheckpoint(c, 'approve') }),
+    c.can_reject ? h('button', { class: 'small cpb-reject', type: 'button', text: 'Reject…', onclick: async () => { const note = await askText('Why reject this stage?', '', 'what should change'); if (note) resolveCheckpoint(c, 'reject', note); } }) : null,
+    h('button', { class: 'small', type: 'button', text: 'Open', onclick: () => selectView('factory') }));
+}
 function onIdeEvent(ev) {
   const d = ev.data || {};
   if (ev.type === 'fs_changed') { invalidateFiles(); git.refresh(); explorerApi.refresh(); onFsChanged(d.paths || []); }
-  else if (ev.type === 'change_recorded') { refreshChanges(); const t = recordedToast(d); if (t) toast(t, 'info', 4000); }
+  else if (ev.type === 'change_recorded') { refreshChanges(); onChangeRecorded(d); const t = recordedToast(d); if (t) toast(t, 'info', 4000); }
   else if (ev.type === 'permission_request') { onPermissionRequest(d); store.set({ agent: 'waiting' }); }
   else if (ev.type === 'permission_resolved') { onPermissionResolved(d); store.set({ agent: chatRunning ? 'thinking' : 'idle' }); }
 }
@@ -63,6 +98,7 @@ function onIdeEvent(ev) {
 function onEvent(ev) {
   if (ev.run_id.startsWith('chat-')) {
     onChatEvent(ev);
+    outputChat(ev);
     if (ev.type === 'chat_started') { setChatRunning(true); store.set({ agent: 'thinking' }); }
     else if (ev.type === 'done') { setChatRunning(false); store.set({ agent: 'idle' }); }
   }
@@ -122,6 +158,11 @@ function setView(name) {
   }
 }
 app.setView = setView;
+// Opening a file or artifact must not stay hidden under a center view that belongs to the side bar (Factory, Activity, diff, Welcome).
+app.revealEditor = () => {
+  welcomeOpen = false;
+  if (store.get().view !== 'settings') $('#view').classList.add('hidden');
+};
 // Activity bar click: the active item collapses the side bar, others show it. Agent Chat toggles the right side bar.
 function selectActivity(id) {
   if (id === 'chat') { toggleChat(); return; }
@@ -142,6 +183,7 @@ function toggleSide() {
   updateLayout({ sideVisible: on });
   setActive(on ? RAIL_OF[store.get().view] || store.get().view : null);
 }
+function showChat() { if (!getLayout().chatVisible) { updateLayout({ chatVisible: true }); setPressed('chat', true); } }
 function togglePanel() {
   if (getLayout().panelVisible) updateLayout({ panelVisible: false }); else showPanel(getLayout().panelTab);
 }
@@ -229,6 +271,15 @@ function registerCommands() {
   reg('View: Show Activity', () => selectView('activity'));
   reg('Focus agent chat', focusChat, 'mod+l');
   reg('Stop running task', stopChat);
+  reg('Chat: New Chat', newChat);
+  reg('Chat: Select Model', () => { showChat(); focusModel(); });
+  reg('Factory: Start Run', () => { selectView('factory'); startRun(); });
+  reg('Factory: Pause Run', pauseRun);
+  reg('Factory: Continue Run', continueRun);
+  reg('Factory: Stop Run', stopRun);
+  reg('View: Show Output', () => showPanel('output'));
+  reg('View: Show Changes', () => showPanel('changes'));
+  reg('View: Show Factory Panel', () => showPanel('factory'));
   reg('Notifications: Show Notifications', toggleCenter);
   reg('View: Split Editor Right', () => splitEditor('right'), 'mod+\\', hint);
   reg('View: Split Editor Down', () => splitEditor('down'));
@@ -251,7 +302,8 @@ function registerCommands() {
 }
 function selectView(name) { updateLayout({ sideVisible: true }); setView(name); }
 function refreshModel() {
-  api.settings().then((d) => setStatus('model', { text: `model: ${(d.settings && d.settings.model) || 'default'}`, title: 'Model (click to open settings)' })).catch(() => {});
+  api.settings().then((d) => setStatus('model', { text: `model: ${(d.settings && d.settings.model) || 'default'}`, title: 'Chat model (click to choose)' })).catch(() => {});
+  refreshModels();
 }
 let lastEsc = 0;
 function onEscape() {
@@ -284,7 +336,7 @@ async function boot() {
   mountActivityBar($('#rail'), selectActivity);
   mountStatusBar($('#statusbar'), { theme: toggleTheme, problems: () => showPanel('problems'), conn: null, ws: () => selectView('explorer'),
     branch: () => selectView('scm'), pos: statusActions.gotoLine, spaces: statusActions.pickSpaces, eol: statusActions.toggleEol,
-    lang: statusActions.pickLanguage, model: () => selectView('settings'), agent: focusChat, bell: toggleCenter });
+    lang: statusActions.pickLanguage, model: () => { showChat(); focusModel(); }, agent: focusChat, bell: toggleCenter, factory: () => selectView('factory') });
   mountToasts((unread, total) => setStatus('bell', { icon: 'bell', text: unread ? String(unread) : '', title: total ? `Notifications (${unread} new)` : 'No notifications' }));
   $('#btn-theme').addEventListener('click', toggleTheme);
   $('#btn-palette').addEventListener('click', commandPalette);
@@ -319,6 +371,10 @@ async function boot() {
   setPressed('chat', getLayout().chatVisible);
   mountChat($('#chat'));
   terminalPlaceholder();
+  mountOutput($('#panel-output'));
+  mountFactoryPanel($('#panel-factory'));
+  setPermissionShown(showChat);
+  onFactoryChange(renderCheckpointBanner);
   mountProblems($('#panel-problems'));
   git.onStatus(onGitStatus);
   git.startPolling();

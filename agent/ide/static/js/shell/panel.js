@@ -9,9 +9,6 @@ export const PANELS = [
   { id: 'changes', label: 'Changes' },
   { id: 'factory', label: 'Factory' },
 ];
-const STUBS = {
-  output: ['No output yet.', 'Agent and factory output channels will appear here.'],
-};
 let onShow = () => {};
 export function activePanel() { return getLayout().panelTab; }
 export function mountPanelTabs(el, show) {
@@ -31,11 +28,6 @@ export function mountPanelTabs(el, show) {
     next.focus();
     showPanel(next.dataset.panel);
   });
-  for (const [id, [title, hint]] of Object.entries(STUBS)) {
-    clear(document.getElementById(`panel-${id}`)).append(h('div', { class: 'empty' }, h('div', { text: title }), h('div', { class: 'muted', text: hint })));
-  }
-  const f = document.getElementById('panel-factory');
-  clear(f).append(h('div', { class: 'empty' }, h('div', { text: 'Factory log' }), h('div', { class: 'muted', text: 'Pipeline events of the running factory show here. Open Run and Factory to start a run.' })));
 }
 export function showPanel(name) {
   if (!PANELS.some((p) => p.id === name)) name = 'terminal';

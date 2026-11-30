@@ -1,6 +1,7 @@
 """Agent chat for the IDE: the existing AgentLoop on a worker thread, with browser permission prompts."""
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import os
 import threading
@@ -11,6 +12,7 @@ from agent import config, secrets
 from agent.changelog import ChangeLog
 from agent.context import ContextManager
 from agent.factory.events import EventBus
+from agent.ide.chatctx import MAX_MODEL_CHARS, ContextError, build_context, with_context
 from agent.loop import AgentLoop
 from agent.permissions import PermissionGate
 from agent.providers.fake import FakeProvider
@@ -82,14 +84,28 @@ class ChatSession:
         """Ask the running task to stop at its next step."""
         self.cancel.set()
 
-    def start(self, text: str, review_mode: str) -> str:
-        """Start a task and return its run id. Raises RuntimeError("busy") or ValueError(message)."""
+    def reset(self) -> None:
+        """Forget nothing on the server (each task starts fresh); only refuses while a task runs."""
+        if self.running():
+            raise RuntimeError("busy")
+    def start(self, text: str, review_mode: str, context: object = None, model: str | None = None) -> str:
+        """Start a task and return its run id. Raises RuntimeError("busy"), ContextError or ValueError(message)."""
+        workspace = self.svc.server.config.workspace
+        block = build_context(workspace, context)
+        if model is not None and model != "default":
+            if not isinstance(model, str) or len(model) > MAX_MODEL_CHARS or model not in self.svc.settings.models():
+                raise ValueError("unknown model; pick one from the list")
+        else:
+            model = None
+        shown = text
+        text = with_context(text, block)
         if not self.svc.activity.acquire(blocking=False):
             raise RuntimeError("busy")
         try:
             loaded = self.svc.settings.effective()
             settings = loaded.settings
-            workspace = self.svc.server.config.workspace
+            if model:
+                settings = dataclasses.replace(settings, model=model)
             api_key = config.resolve_api_key(os.environ)
             chat_factory = self.svc.server.chat_provider_factory
             if chat_factory is not None:
@@ -114,7 +130,7 @@ class ChatSession:
         bus.subscribe(lambda ev: self.svc.hub.publish_event(ev.to_json()))
         self.cancel = threading.Event()
         self.current = run_id
-        bus.publish("chat_started", text=text[:200], review_mode=review_mode)
+        bus.publish("chat_started", text=shown[:200], review_mode=review_mode, model=model, context=len(block) > 0)
 
         def worker() -> None:
             try:

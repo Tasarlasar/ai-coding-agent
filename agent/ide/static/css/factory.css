@@ -1,0 +1,26 @@
+/* Factory view, side tree, checkpoint banner, bottom Factory/Output panels. */
+.st { flex: none; } .st-pending { color: var(--muted); } .st-running { color: var(--run); animation: spin .9s linear infinite; } .st-done { color: var(--ok); } .st-failed { color: var(--err); }
+.st-skipped, .st-cancelled { color: var(--muted); } .st-waiting { color: var(--warn); }
+.run-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.dbg { border-radius: 10px; padding: 1px 8px; font-size: 11px; background: var(--bg3); border: 1px solid var(--border); }
+.dbg-warn { border-color: var(--warn); color: var(--warn); } .dbg-err { background: var(--err); color: var(--vscode-button-foreground); border-color: var(--err); }
+.tree-box, .runs-box { display: block; }
+.tree-filter { font-weight: 400; text-transform: none; font-size: 11px; display: flex; align-items: center; gap: 4px; }
+.tr-run { display: flex; align-items: center; gap: 6px; padding: 2px 12px; }
+.tr-stage { display: flex; align-items: center; gap: 6px; padding: 2px 12px 2px 20px; cursor: pointer; } .tr-stage:hover, .tr-node:hover { background: var(--bg3); }
+.tr-nodes { padding-left: 14px; } .tr-nodes.hidden { display: none; }
+.tr-node { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 1px 12px 1px 30px; cursor: pointer; font-size: 12px; }
+.tr-owns { flex-basis: 100%; padding-left: 18px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role-badge { background: var(--bg3); border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; font-size: 10px; }
+.outcome { font-size: 11px; color: var(--muted); } .outcome-passed { color: var(--ok); } .outcome-debug_limit, .outcome-stage_failed, .outcome-failed { color: var(--err); }
+.run-item .row { gap: 6px; }
+.banner.cp { background: var(--warn); color: var(--vscode-banner-foreground); flex-wrap: wrap; }
+.banner.cp button { background: var(--bg); }
+.sb-item.sb-warn { background: var(--warn); color: var(--vscode-banner-foreground); }
+.metrics .kv { margin-bottom: 8px; } .bars { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+.bar-row { display: grid; grid-template-columns: 120px 1fr 56px; gap: 8px; align-items: center; font-size: 12px; }
+.bar-track { height: 8px; background: var(--bg3); border-radius: 4px; overflow: hidden; } .bar-fill { display: block; height: 100%; background: var(--accent); }
+.fp-bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--vscode-panel-background); z-index: 2; }
+.fp-log { max-height: none; white-space: pre-wrap; border-radius: 0; background: transparent; padding: 6px 10px; }
+.id-link { color: var(--vscode-textLink-foreground, var(--accent)); } .md .flash { background: color-mix(in srgb, var(--warn) 35%, transparent); }
+.trace-bar { margin: 6px 0; }

@@ -37,11 +37,13 @@ class ParallelExecutor:
                  after_done: Callable[[Node, NodeResult, Scheduler], None] | None = None,
                  on_marker: Callable[[Node], None] | None = None,
                  on_change: Callable[[list], None] | None = None,
-                 scrub: Callable[[str], str] | None = None) -> None:
+                 scrub: Callable[[str], str] | None = None,
+                 pause: threading.Event | None = None) -> None:
         self.scheduler, self.work, self.cancel = scheduler, work, cancel
         self.bus, self.clock = bus, clock or SystemClock()
         self.fail_fast, self.after_done, self.on_marker = fail_fast, after_done, on_marker
         self.on_change, self.scrub = on_change, scrub or (lambda s: s)
+        self.pause = pause
         self.started: dict[str, str] = {}
         self.ended: dict[str, str] = {}
         self.results: dict[str, NodeResult] = {}
@@ -104,7 +106,7 @@ class ParallelExecutor:
             while True:
                 if self.cancel.is_set():
                     self._apply_cancel()
-                else:
+                elif self.pause is None or not self.pause.is_set():
                     progressed = True
                     while progressed:
                         progressed = False
@@ -130,7 +132,8 @@ class ParallelExecutor:
                 if in_flight == 0:
                     if self.cancel.is_set():
                         break
-                    self.scheduler.check_stuck()
+                    if self.pause is None or not self.pause.is_set():
+                        self.scheduler.check_stuck()
                 try:
                     node_id, res = self._q.get(timeout=0.2)
                 except queue.Empty:

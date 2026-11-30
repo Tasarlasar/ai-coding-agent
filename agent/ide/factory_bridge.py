@@ -37,7 +37,8 @@ class FactoryService:
             self.user_touched.add(rel)
 
     def start(self, idea: str = "", concurrency: int | None = None, debug_rounds: int | None = None,
-              yes_checkpoints: bool = False, resume: str | None = None, review_mode: str = "supervised") -> str:
+              yes_checkpoints: bool = False, resume: str | None = None, review_mode: str = "supervised",
+              stack: str = "auto") -> str:
         """Start or resume a run and return its id. Raises RuntimeError("busy") or ValueError(message)."""
         idea = (idea or "").strip()
         if review_mode not in ("supervised", "auto"):
@@ -46,6 +47,8 @@ class FactoryService:
             raise ValueError("an idea is required")
         if len(idea) > MAX_IDEA:
             raise ValueError(f"the idea is too long (limit {MAX_IDEA} characters)")
+        if stack != "auto" and resume is None:
+            idea = f"{idea}\n\nTarget stack: {stack}. Design, code and test for this stack."
         if resume is not None:
             runs.run_dir(self.svc.server.config.workspace, resume)
         if not self.svc.activity.acquire(blocking=False):
@@ -119,6 +122,12 @@ class FactoryService:
         if self.handle is not None and not self.handle.done:
             self.handle.cancel("stopped by user")
 
+    def set_paused(self, paused: bool) -> bool:
+        """Pause (stop starting new nodes; running ones finish) or continue. False when no run is active."""
+        if not self.active or self.runner is None:
+            return False
+        self.runner.set_paused(paused)
+        return True
     def resolve_checkpoint(self, checkpoint_id: str, action: str, note: str = "") -> None:
         """Approve, reject (with a note) or abort. KeyError if unknown, ValueError if invalid."""
         if self.runner is None:
@@ -152,7 +161,7 @@ class FactoryService:
         state = runner.result.outcome if done and runner.result else str(extras.get("state", "running"))
         return {"run_id": runner.store.run_id, "state": state, "nodes": nodes, "stages": stages, "debug": debug,
                 "pending_checkpoints": self.pending_checkpoints(), "metrics": runner.recorder.totals(),
-                "live": not done, "idea": runner.idea[:200],
+                "live": not done, "paused": self.runner.paused.is_set(), "idea": runner.idea[:200],
                 "summary": runner.result.summary if done and runner.result else None,
                 "last_seq": runner.bus.last_seq()}
 

@@ -125,6 +125,7 @@ class FactoryRunner:
         self._secret_values = values
         self.bus = EventBus(self.store.run_id, scrub=lambda s: secrets.scrub(s, values))
         self.cancel = threading.Event()
+        self.paused = threading.Event()
         self.cancel_reason: str | None = None
         self.recorder = MetricsRecorder()
         self.user_touched = user_touched or UserTouched()
@@ -176,6 +177,12 @@ class FactoryRunner:
         assert self.result is not None
         return self.result
 
+    def set_paused(self, paused: bool) -> None:
+        """Stop starting new nodes while paused. Running nodes finish; cancel still works."""
+        if paused == self.paused.is_set():
+            return
+        (self.paused.set if paused else self.paused.clear)()
+        self.bus.publish("run_paused" if paused else "run_resumed")
     def user_cancel(self, reason: str) -> None:
         """Cancel on behalf of the user (Ctrl-C, IDE stop)."""
         self.user_cancelled = True
@@ -304,7 +311,7 @@ class FactoryRunner:
         ex = self._executor = ParallelExecutor(
             sched, self._work, self.cancel, self.bus, self.clock, self.fs.fail_fast,
             after_done=self._after_done, on_change=self.store.set_snapshot,
-            scrub=lambda s: secrets.scrub(s, self._secret_values))
+            scrub=lambda s: secrets.scrub(s, self._secret_values), pause=self.paused)
         ex.run()
         if self.aborted:
             return "aborted"

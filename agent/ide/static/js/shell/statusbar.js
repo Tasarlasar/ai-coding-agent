@@ -1,7 +1,7 @@
 // Status bar: left items (workspace, branch, problems), right items (cursor, indentation, encoding, EOL, language, model, agent state, theme, connection).
 import { clear, h } from '../dom.js';
 import { icon } from '../services/icons.js';
-const LEFT = ['ws', 'branch', 'problems'];
+const LEFT = ['ws', 'branch', 'problems', 'factory'];
 const RIGHT = ['pos', 'spaces', 'enc', 'eol', 'lang', 'model', 'agent', 'theme', 'conn', 'bell'];
 const items = new Map();
 export function mountStatusBar(el, handlers = {}) {
@@ -16,6 +16,7 @@ export function mountStatusBar(el, handlers = {}) {
   setStatus('ws', { icon: 'remote', text: 'Workspace', title: 'Workspace' });
   setStatus('problems', { icon: 'error', text: '0', title: 'Errors' });
   setStatus('branch', { icon: 'source-control', text: 'no branch', title: 'Source control is not available yet' });
+  setStatus('factory', { hidden: true });
   setStatus('pos', { hidden: true });
   setStatus('spaces', { hidden: true });
   setStatus('enc', { hidden: true });
