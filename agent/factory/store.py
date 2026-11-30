@@ -18,9 +18,12 @@ from agent.factory.testrun import TestRun
 
 RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 RUNTIME = "runtime"
-STAGE_AUTHORS = {"requirements": "Analyst", "design": "Architect", "testing": "Tester", "documentation": "Writer"}
+STAGE_AUTHORS = {"requirements": "Analyst", "design": "Architect", "testing": "Tester", "documentation": "Writer",
+                 "quality": "Reviewer", "security": "SecurityAuditor", "release": "DevOps",
+                 "acceptance": "Integrator"}
 FIXED_OWNERS = {"spec.md": "Analyst", "design.md": "Architect", "tasks.md": "Architect",
-                "tests.md": "Tester", "docs.md": "Writer"}
+                "tests.md": "Tester", "docs.md": "Writer", "code-review.md": "Reviewer",
+                "security.md": "SecurityAuditor", "release.md": "DevOps", "acceptance.md": "Integrator"}
 EXTRAS_KEYS = ("revisions", "corrections", "author_runs", "debug_rounds", "pending_checkpoint",
                "last_test_exit", "last_test_pass_rate", "metrics", "state", "segments", "approved", "reviewed")
 MERGED_KEYS = ("revisions", "corrections", "author_runs", "reviewed")
@@ -209,7 +212,8 @@ class RunStore:
     def parse_all(self) -> dict[str, Document]:
         """Parse every ground-truth artifact that exists."""
         out: dict[str, Document] = {}
-        for name in ("spec.md", "design.md", "tasks.md", "tests.md", "docs.md"):
+        for name in ("spec.md", "design.md", "tasks.md", "tests.md", "docs.md", "code-review.md", "security.md",
+                     "release.md", "acceptance.md"):
             doc = self.parse(name)
             if doc is not None:
                 out[name] = doc
@@ -405,7 +409,8 @@ class RunStore:
                 if want is None or want != have:
                     bad.append(rel)
         for rel in self._expected:
-            if rel not in seen and rel != "status.md":
+            # a file written after the scan above (parallel stages) is not a missing file
+            if rel not in seen and rel != "status.md" and not (self.dir / rel).exists():
                 bad.append(rel)
         return sorted(set(bad))
 

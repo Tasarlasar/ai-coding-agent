@@ -18,18 +18,24 @@ class RunCancelled(ProviderError):
         super().__init__(message, retryable=False)
 
 
+class BudgetExceeded(ProviderError):
+    """Raised before a model call when a role or run token budget is used up. Never retried."""
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=False)
 class MeteredProvider:
     """Wraps a Provider for one agent run."""
 
     def __init__(self, inner: Provider, role: str, task_id: str | None, model: str | None,
                  limiter: threading.BoundedSemaphore, retry: RetryPolicy, clock: Clock | None,
                  rng: random.Random | None, recorder: MetricsRecorder | None, bus,
-                 cancel: threading.Event) -> None:
+                 cancel: threading.Event, budget=None) -> None:
         self.inner, self.role, self.task_id, self.model = inner, role, task_id, model
         self.limiter, self.retry = limiter, retry
         self.clock = clock or SystemClock()
         self.rng = rng or random.Random()
         self.recorder, self.bus, self.cancel = recorder, bus, cancel
+        self.budget = budget  # callable returning an error text when a budget is exhausted, else None
+        self.budget_hit: str | None = None
 
     def complete(self, messages: list[dict], tools: list[dict]) -> Response:
         """Call the inner provider with limiter, retries and metering."""
@@ -39,6 +45,11 @@ class MeteredProvider:
         while True:
             if self.cancel.is_set():
                 raise RunCancelled()
+            if self.budget is not None:
+                problem = self.budget()
+                if problem:
+                    self.budget_hit = problem
+                    raise BudgetExceeded(problem)
             start = time.monotonic()
             try:
                 with self.limiter:

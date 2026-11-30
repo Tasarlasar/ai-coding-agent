@@ -12,8 +12,9 @@ def scopes(role, ctx=CTX):
     return ROLES[role].scopes(ctx)
 
 
-def test_seven_roles_exist():
-    assert set(ROLE_NAMES) == {"Analyst", "Architect", "Developer", "Tester", "Debugger", "Writer", "Reviewer"}
+def test_ten_roles_exist():
+    assert set(ROLE_NAMES) == {"Analyst", "Architect", "Developer", "Tester", "Debugger", "Writer", "Reviewer",
+                               "SecurityAuditor", "DevOps", "Integrator"}
 
 
 @pytest.mark.parametrize("role,path,ok", [

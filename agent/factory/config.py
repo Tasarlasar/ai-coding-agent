@@ -15,9 +15,17 @@ from agent import config as base_config
 from agent.config import ConfigError, Settings
 from agent.factory.roles import ROLE_NAMES, ROLES
 
-DEFAULT_STAGES = ("requirements", "design", "coding", "testing", "debugging", "documentation")
+CLASSIC_STAGES = ("requirements", "design", "coding", "testing", "debugging", "documentation")
+DEFAULT_STAGES = CLASSIC_STAGES + ("quality", "security", "release", "acceptance")
+# a stage may only appear after these stages when they are configured at all
 PREREQS = {"design": ("requirements",), "coding": ("design",), "testing": ("design",),
-           "debugging": ("coding", "testing"), "documentation": ("design",)}
+           "debugging": ("coding", "testing"), "documentation": ("design",),
+           "quality": ("coding", "debugging"), "security": ("coding", "debugging"),
+           "release": ("design", "documentation", "quality", "security"),
+           "acceptance": ("requirements", "testing", "release")}
+# stages that cannot run without another stage being configured
+REQUIRES = {"quality": "coding", "security": "coding"}
+NEEDS_DESIGN = ("coding", "testing", "documentation", "quality", "security", "release")
 DEFAULT_PREFIXES = (("python", "-m", "pytest"), ("python3", "-m", "pytest"), ("pytest",),
                     ("python", "-m", "unittest"), ("python3", "-m", "unittest"), ("npm", "test"))
 WORKSPACE_ALLOWED = ("concurrency", "max_corrections", "max_revisions", "debug_max_rounds", "checkpoints", "roles")
@@ -36,8 +44,11 @@ def validate_stages(stages: Any) -> str | None:
         return "duplicate stage"
     if names[0] != "requirements":
         return "requirements must come first"
-    if "design" not in names and any(s in names for s in ("coding", "testing", "documentation")):
-        return "design is required before coding, testing and documentation"
+    if "design" not in names and any(s in names for s in NEEDS_DESIGN):
+        return "design is required before " + ", ".join(NEEDS_DESIGN)
+    for stage, needed in REQUIRES.items():
+        if stage in names and needed not in names:
+            return f"{stage} requires {needed}"
     for i, s in enumerate(names):
         for pre in PREREQS.get(s, ()):
             if pre in names and names.index(pre) > i:
@@ -89,6 +100,7 @@ class FactorySettings:
     max_corrections: int = 2
     max_revisions: int = 2
     debug_max_rounds: int = 5
+    token_budget: int | None = None
     max_tasks: int = 30
     fail_fast: bool = False
     checkpoints: Mapping = field(default_factory=lambda: {"requirements": True, "design": True})
@@ -137,6 +149,8 @@ def _roles_ok(v: Any) -> bool:
             return False
         if "max_steps" in entry and not _int(entry["max_steps"], 1, 200):
             return False
+        if "token_budget" in entry and not _int(entry["token_budget"], 1000, 5_000_000):
+            return False
     return True
 
 
@@ -149,6 +163,7 @@ CHECKS = {
     "max_corrections": lambda v: _int(v, 0, 5),
     "max_revisions": lambda v: _int(v, 0, 5),
     "debug_max_rounds": lambda v: _int(v, 1, 20),
+    "token_budget": lambda v: _int(v, 1000, 5_000_000),
     "max_tasks": lambda v: _int(v, 1, 100),
     "fail_fast": lambda v: isinstance(v, bool),
     "git_commits": lambda v: isinstance(v, bool),
@@ -231,11 +246,12 @@ def load_factory_settings(workspace: Path | None, overrides: Mapping[str, Any] |
             if key == "roles":
                 roles = {r: dict(merged.get("roles", {}).get(r, {})) for r in merged.get("roles", {})}
                 for r, entry in value.items():
-                    extra = {k: v for k, v in entry.items() if k != "max_steps"}
+                    extra = {k: v for k, v in entry.items() if k not in ("max_steps", "token_budget")}
                     if extra:
                         warnings.append(f"workspace factory config key 'roles.{r}.{next(iter(extra))}' is not allowed (global only)")
-                    if "max_steps" in entry:
-                        roles.setdefault(r, {})["max_steps"] = entry["max_steps"]
+                    for lim in ("max_steps", "token_budget"):
+                        if lim in entry:
+                            roles.setdefault(r, {})[lim] = entry[lim]
                 merged["roles"] = roles
             elif key == "checkpoints":
                 base_cp = dict(merged.get("checkpoints", {"requirements": True, "design": True}))
@@ -260,6 +276,7 @@ class ModelSpec:
     api_base: str | None
     api_key_env: str | None
     max_steps: int
+    token_budget: int | None = None
 
 
 def resolve_role_model(role: str, fs: FactorySettings, base: Settings, max_steps_explicit: bool = False) -> ModelSpec:
@@ -274,7 +291,7 @@ def resolve_role_model(role: str, fs: FactorySettings, base: Settings, max_steps
         steps = min(role_default, base.max_steps)
     else:
         steps = role_default
-    return ModelSpec(model, api_base, entry.get("api_key_env"), steps)
+    return ModelSpec(model, api_base, entry.get("api_key_env"), steps, entry.get("token_budget"))
 
 
 def resolve_api_key(spec: ModelSpec, base: Settings, env: Mapping[str, str] | None = None) -> str | None:
@@ -318,7 +335,7 @@ def save_factory_setting(scope: str, key_path: str, value: Any, workspace: Path 
         if top not in WORKSPACE_ALLOWED:
             raise ConfigError(f"'{top}' can only be set globally")
         parts_ = key_path.split(".")
-        if top == "roles" and parts_[-1] != "max_steps":
+        if top == "roles" and parts_[-1] not in ("max_steps", "token_budget"):
             raise ConfigError("per-role models and endpoints can only be set globally")
         path = workspace_factory_path(workspace)
         data, _ = base_config._read_json(path)

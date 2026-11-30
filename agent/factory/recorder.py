@@ -68,6 +68,14 @@ class MetricsRecorder:
         with self._lock:
             self.test = run
 
+    def role_tokens(self, role: str) -> int:
+        """Tokens the provider reported for one role so far."""
+        with self._lock:
+            return self.tokens.get(role) or 0
+    def total_tokens(self) -> int:
+        """Tokens the provider reported for the whole run so far."""
+        with self._lock:
+            return sum(v for v in self.tokens.values() if v)
     def totals(self) -> dict[str, Any]:
         """Return running totals for `metrics` events."""
         with self._lock:

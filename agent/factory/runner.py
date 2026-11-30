@@ -36,9 +36,9 @@ from agent.factory.slicing import SliceRequest, build_slice
 from agent.factory.gitlock import GitGuard
 from agent.factory.store import RunStore, UserTouched, snapshot_hashes
 from agent.factory.testrun import TestRun
-from agent.factory.trace import build_trace
+from agent.factory.trace import build_trace, matrix_gaps
 from agent.factory.validator import (Problem, ValidationContext, format_correction, validate_review,
-                                     validate_stage, verdict_of)
+                                     validate_stage, verdict_of, blocking_findings)
 from agent.tools import ToolContext, build_tools
 from agent.workspace import Workspace
 
@@ -363,8 +363,8 @@ class FactoryRunner:
             self.bus.publish("stage_started", stage=stage)
         nid = node.id
         try:
-            if nid in ("requirements", "design", "testing:author", "documentation:draft", "documentation:final") \
-                    or nid.startswith("TASK-"):
+            if nid in ("requirements", "design", "testing:author", "documentation:draft", "documentation:final",
+                       "quality:review", "security:audit", "release", "acceptance") or nid.startswith("TASK-"):
                 res = self._run_author(node)
             elif nid == "requirements:gate":
                 res = self._single_gate("requirements", "requirements")
@@ -384,6 +384,16 @@ class FactoryRunner:
                 res = self._debugging_gate()
             elif nid == "documentation:gate":
                 res = self._single_gate("documentation", "documentation:final")
+            elif nid == "quality:gate":
+                res = self._single_gate("quality", "quality:review", review=False)
+            elif nid == "security:gate":
+                res = self._single_gate("security", "security:audit", review=False)
+            elif nid == "release:gate":
+                res = self._single_gate("release", "release", review=False)
+            elif nid == "acceptance:matrix":
+                res = self._acceptance_matrix()
+            elif nid == "acceptance:gate":
+                res = self._single_gate("acceptance", "acceptance", review=False)
             else:
                 res = NodeResult(False, f"unknown node {nid}")
         except TestInfraError as exc:
@@ -414,6 +424,21 @@ class FactoryRunner:
             line = ("Draft the user documentation under docs/." if kind == "writer_draft" else
                     "Finalize docs/, README.md, docs.md and the documentation handoff.")
             return "Writer", line, s.text, (), "documentation"
+        if node_id in ("quality:review", "security:audit"):
+            stage = node_id.split(":")[0]
+            role = "Reviewer" if stage == "quality" else "SecurityAuditor"
+            line = ("Review the code quality of the changed files and write code-review.md." if stage == "quality" else
+                    "Audit the changed files for security problems and write security.md.")
+            s = build_slice(SliceRequest(stage), docs, self.store.read_handoff("coding"), budget)
+            return role, line, s.text + "\n\n" + self._change_summary(), (), stage
+        if node_id == "release":
+            s = build_slice(SliceRequest("release"), docs, None, budget)
+            return "DevOps", "Write CHANGELOG.md, VERSION and release.md.", s.text + "\n\n" + self._facts(), (), "release"
+        if node_id == "acceptance":
+            s = build_slice(SliceRequest("acceptance"), docs, None, budget)
+            text = (s.text + "\n\nTraceability matrix:\n" + (self.store.read("trace.md") or "") + "\n"
+                    + self._facts() + "\nMatrix gaps: " + ("; ".join(self._gaps(docs)) or "none"))
+            return "Integrator", "Write acceptance.md with your verdict.", text, (), "acceptance"
         if node_id.startswith("TASK-"):
             tasks = docs.get("tasks.md")
             entry = tasks.entry(node_id) if tasks else None
@@ -433,7 +458,29 @@ class FactoryRunner:
         out = self._agent(role, nid, line, text, owns, stage, extra)
         if out.ok and self.fs.git_commits and nid.startswith("TASK-") and owns:
             self._commit(owns, nid, role)
+        if out.ok and self.fs.git_commits and nid == "release":
+            self._commit(("CHANGELOG.md", "VERSION"), nid, role)
         return NodeResult(out.ok, out.error)
+
+    def _facts(self) -> str:
+        """Run facts the release and acceptance agents may cite (never model-written)."""
+        last = self.store.last_test_run
+        tests = "not run" if last is None else ("pass" if last.passed else "fail")
+        return (f"Facts: tests {tests}; debug rounds {self.recorder.debug_rounds}; "
+                f"stages {', '.join(self.fs.stages)}.")
+
+    def _gaps(self, docs) -> list[str]:
+        last = self.store.last_test_run
+        expected = tuple(t for t, s in (("TASK", "coding"), ("TEST", "testing"), ("DOC", "documentation"))
+                         if s in self.fs.stages)
+        return matrix_gaps(docs, None if last is None else last.passed, expected)
+
+    def _acceptance_matrix(self) -> NodeResult:
+        """Runtime step: write the full traceability matrix and publish its gaps."""
+        self._write_trace()
+        gaps = self._gaps(self.store.parse_all())
+        self.bus.publish("acceptance_matrix", gaps=gaps[:20], count=len(gaps))
+        return NodeResult(True)
 
     def _agent(self, role: str, node_id: str, line: str, text: str, owns: tuple, stage: str,
                extra: str = "") -> AgentOutcome:
@@ -469,7 +516,12 @@ class FactoryRunner:
                     sizes[p] = real.stat().st_size if real.is_file() else None
                 except Exception:  # noqa: BLE001
                     sizes[p] = None
-        return ValidationContext(sizes, counts, skipped, done, self.fs.max_tasks)
+        def exists(path: str) -> bool:
+            try:
+                return self.workspace.resolve(path).is_file()
+            except Exception:  # noqa: BLE001
+                return False
+        return ValidationContext(sizes, counts, skipped, done, self.fs.max_tasks, exists, tuple(self._gaps(docs)))
 
     def _change_count(self, node_id: str) -> int:
         try:
@@ -611,9 +663,10 @@ class FactoryRunner:
 
     def _artifacts(self, stage: str) -> list[str]:
         return {"requirements": ["spec.md"], "design": ["design.md", "tasks.md"], "testing": ["tests.md"],
-                "documentation": ["docs.md"]}.get(stage, [])
+                "documentation": ["docs.md"], "quality": ["code-review.md"], "security": ["security.md"],
+                "release": ["release.md"], "acceptance": ["acceptance.md"]}.get(stage, [])
 
-    def _single_gate(self, stage: str, author_id: str) -> NodeResult:
+    def _single_gate(self, stage: str, author_id: str, review: bool = True) -> NodeResult:
         artifacts = self._artifacts(stage)
         if stage == "testing":
             digest = _sha_file(self.store.dir / "tests.md")
@@ -636,7 +689,13 @@ class FactoryRunner:
                     continue
                 return NodeResult(False, "validation failed: " + "; ".join(
                     f"{p.code} {p.id or p.file}" for p in problems[:5]))
-            verdict, notes = self._review(stage)
+            if not review:
+                blocked = blocking_findings(stage, self.store.parse_all())
+                if blocked:
+                    return NodeResult(False, f"{stage} blocked: " + "; ".join(blocked[:5]))
+                verdict, notes = "approve", ""
+            else:
+                verdict, notes = self._review(stage)
             if verdict is None:
                 return NodeResult(False, notes)
             if verdict == "revise":
@@ -858,7 +917,8 @@ class FactoryRunner:
             ended=ended, wall_seconds=self._wall_seconds(), debug_max_rounds=self.fs.debug_max_rounds,
             failed_tasks=failed, skipped_tasks=skipped, corrections=extras.get("corrections", {}),
             revisions=extras.get("revisions", {}), unresolved_unknowns=[u[0] for u in st.open_unknowns()],
-            resumed=self.resumed, scope_violations=self.scope_violations, changes=changes)
+            resumed=self.resumed, scope_violations=self.scope_violations, changes=changes,
+            stages=list(self.fs.stages), token_budgets=self._budgets())
         data = summary.to_dict()
         import json
         st.write_runtime("summary.json", json.dumps(data, indent=2) + "\n")
@@ -871,6 +931,10 @@ class FactoryRunner:
         self.bus.publish("metrics", totals=self.recorder.totals())
         self.bus.publish("run_finished", state=outcome, outcome=outcome, exit_code=exit_code,
                          summary_path=str(st.dir / "summary.json"))
+
+    def _budgets(self) -> dict:
+        per_role = {r: s.get("token_budget") for r, s in self.fs.roles.items() if s.get("token_budget")}
+        return {"run": self.fs.token_budget, "per_role": per_role} if (per_role or self.fs.token_budget) else {}
 
     def _project_log(self, changes: list[dict]) -> None:
         try:

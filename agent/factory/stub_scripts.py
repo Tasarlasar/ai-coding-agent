@@ -183,6 +183,39 @@ README_MD = "# textstats\n\nCounts words in a text file. See docs/usage.md.\n"
 REVIEW_TMPL = _fm("review-{stage}", "{stage}", "Reviewer") + "## Verdict\nverdict: {verdict}\n## Notes\n{notes}\n"
 
 
+CODE_REVIEW_MD = _fm("code-review", "quality", "Reviewer") + """## Summary
+Three small modules with clear names and no duplication.
+## Findings
+### CR-1: No error message for a missing input file
+severity: medium
+file: textstats/cli.py
+status: accepted
+main opens the file without handling OSError. Acceptable for this small tool, noted for a later change.
+"""
+SECURITY_MD = _fm("security", "security", "SecurityAuditor") + """## Scan
+Read every module under textstats/, searched for secrets, shell calls, eval and unsafe deserialization.
+## Findings
+### SEC-1: User supplied path is opened
+severity: low
+category: other
+file: textstats/cli.py
+status: false_positive
+rationale: The tool is a local command line program that reads the file the user names; no privilege boundary is crossed.
+"""
+CHANGELOG_MD = ("# Changelog\n\n## [0.1.0]\n\n### Added\n- Count words in a text file (REQ-1)\n"
+                "- Render a frequency report (REQ-2)\n- Command line entry point (REQ-3)\n")
+RELEASE_MD = _fm("release", "release", "DevOps") + """## Release
+### REV-1: Release 0.1.0
+version: 0.1.0
+tag: v0.1.0
+files: [CHANGELOG.md, VERSION]
+Tag note: run `git tag -a v0.1.0` after review; the factory never creates tags.
+"""
+ACCEPTANCE_MD = _fm("acceptance", "acceptance", "Integrator") + """## Verdict
+verdict: accepted
+## Gaps
+none
+"""
 def handoff(stage: str, author: str, text: str) -> str:
     """Handoff artifact text written by a stage author."""
     return _fm(f"handoff-{stage}", stage, author) + f"## Summary\n{text}\n"
@@ -284,6 +317,16 @@ class StubProviderFactory:
             return script(("docs/usage.md", USAGE_MD, "final usage"), ("README.md", README_MD, "readme"),
                           (run + "docs.md", DOCS_MD, "doc index"),
                           (run + "handoffs/documentation.md", handoff("documentation", "Writer", "usage guide and README."), "handoff"))
+        if role == "SecurityAuditor":
+            return script((run + "security.md", SECURITY_MD, "security audit"))
+        if role == "DevOps":
+            return script(("CHANGELOG.md", CHANGELOG_MD, "changelog from the requirements"),
+                          ("VERSION", "0.1.0\n", "release version"),
+                          (run + "release.md", RELEASE_MD, "release record"))
+        if role == "Integrator":
+            return script((run + "acceptance.md", ACCEPTANCE_MD, "acceptance verdict"))
+        if role == "Reviewer" and node == "quality:review":
+            return script((run + "code-review.md", CODE_REVIEW_MD, "code quality review"))
         if role == "Reviewer":
             stage = node.split(":")[0]
             text = REVIEW_TMPL.format(stage=stage, verdict="approve", notes="Looks consistent with the requirements.")

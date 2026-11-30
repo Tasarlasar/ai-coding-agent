@@ -27,6 +27,12 @@ def _node(id_: str, stage: str, kind: str, role: str | None, deps: Sequence[str]
     return Node(id_, stage, kind, role, tuple(deps), frozenset(owns), idx * 1000 + pos)
 
 
+def _gates(stages: Sequence[str], *names: str) -> list[str]:
+    """Gate ids of the named stages that are configured."""
+    return [f"{n}:gate" for n in names if n in stages]
+def _ready(stages: Sequence[str]) -> list[str]:
+    """Gates that mean the code is built and green: debugging, else coding and testing, else design."""
+    return (_gates(stages, "debugging") or _gates(stages, "coding", "testing") or _gates(stages, "design"))
 def build_static_nodes(stages: Sequence[str]) -> list[Node]:
     """Return the nodes every run has, from the configured stage order."""
     nodes: list[Node] = []
@@ -61,6 +67,20 @@ def build_static_nodes(stages: Sequence[str]) -> list[Node]:
                 _node("documentation:final", stage, "agent", "Writer", prev_gate + ["documentation:draft"], 1, i),
                 _node(gate, stage, "gate", "Reviewer", ["documentation:final"], GATE_ORDER, i),
             ]
+        elif stage in ("quality", "security"):
+            # both start together as soon as the code is green, in parallel with documentation
+            role, author = ("Reviewer", "quality:review") if stage == "quality" else ("SecurityAuditor", "security:audit")
+            nodes += [_node(author, stage, "agent", role, _ready(stages), 0, i),
+                      _node(gate, stage, "gate", role, [author], GATE_ORDER, i)]
+        elif stage == "release":
+            after = _gates(stages, "documentation", "quality", "security") or _ready(stages)
+            nodes += [_node("release", stage, "agent", "DevOps", after, 0, i),
+                      _node(gate, stage, "gate", "DevOps", ["release"], GATE_ORDER, i)]
+        elif stage == "acceptance":
+            after = _gates(stages, "release") or _gates(stages, "documentation", "quality", "security") or _ready(stages)
+            nodes += [_node("acceptance:matrix", stage, "command", None, after, 0, i),
+                      _node("acceptance", stage, "agent", "Integrator", ["acceptance:matrix"], 1, i),
+                      _node(gate, stage, "gate", "Integrator", ["acceptance"], GATE_ORDER, i)]
     return nodes
 
 

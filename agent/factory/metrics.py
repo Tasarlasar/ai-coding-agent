@@ -51,6 +51,8 @@ class RunSummary:
     resumed: bool = False
     scope_violations: int = 0
     changes: list = field(default_factory=list)
+    stages: list = field(default_factory=list)
+    token_budgets: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """Return the summary.json structure."""
@@ -70,6 +72,7 @@ class RunSummary:
             "corrections": self.corrections, "revisions": self.revisions,
             "unresolved_unknowns": self.unresolved_unknowns, "resumed": self.resumed,
             "scope_violations": self.scope_violations, "changes": self.changes,
+            "stages": self.stages, "token_budgets": self.token_budgets,
         }
 
     def render_md(self) -> str:
@@ -89,5 +92,12 @@ class RunSummary:
         for role in sorted(self.calls_per_role):
             lines.append(f"| {role} | {self.calls_per_role[role]} | {n(self.tokens_per_role.get(role))} | "
                          f"{self.retries_per_role.get(role, 0)} |")
+        budgets = self.token_budgets.get("per_role", {})
+        if budgets or self.token_budgets.get("run"):
+            lines += ["", "## Token budgets", "", "| scope | used | limit |", "|---|---|---|"]
+            if self.token_budgets.get("run"):
+                lines.append(f"| run | {n(self.tokens_total)} | {self.token_budgets['run']} |")
+            for role in sorted(budgets):
+                lines.append(f"| {role} | {n(self.tokens_per_role.get(role))} | {budgets[role]} |")
         lines += ["", "Stage seconds run first node start to gate end, so overlapping stages can sum to more than wall time."]
         return "\n".join(lines) + "\n"

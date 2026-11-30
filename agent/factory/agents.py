@@ -100,12 +100,26 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
     except Exception as exc:  # noqa: BLE001
         return AgentOutcome(False, "config_error", str(exc))
     settings = role_settings(rc.base_settings, spec)
+    warned: set[str] = set()
+    def budget() -> str | None:
+        """Error text when the role or run token budget is used up; one warning event at 80%."""
+        for label, used, limit in ((role, rc.recorder.role_tokens(role), spec.token_budget),
+                                   ("run", rc.recorder.total_tokens(), rc.fs.token_budget)):
+            if not limit:
+                continue
+            if used >= limit:
+                return f"token budget exceeded for {label} ({used}/{limit})"
+            if used >= limit * 0.8 and label not in warned:
+                warned.add(label)
+                rc.bus.publish("warning", role=role, task_id=node_id,
+                               message=f"token budget for {label} is at {used}/{limit}")
+        return None
     call = AgentCall(role, node_id, author_run, rc.store.run_id, spec, api_key)
     inner = rc.provider_factory(call)
     provider = MeteredProvider(
         inner, role, node_id, spec.model, rc.limiter,
         RetryPolicy(rc.fs.backoff_retries, rc.fs.backoff_base_s, rc.fs.backoff_max_s),
-        rc.clock, rc.rng, rc.recorder, rc.bus, rc.cancel)
+        rc.clock, rc.rng, rc.recorder, rc.bus, rc.cancel, budget)
     patterns = spec_role.scopes(ScopeContext(rc.store.run_id, tuple(owns), stage))
     scope = ScopeChecker(role, patterns, rc.bus, node_id)
     prefix = f"[{role} {node_id}] "
@@ -155,6 +169,8 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
         return AgentOutcome(True, "done", None, result.final_text)
     if result.outcome == "cancelled" or rc.cancel.is_set():
         return AgentOutcome(False, "cancelled", "cancelled")
+    if provider.budget_hit:
+        return AgentOutcome(False, "token_budget", provider.budget_hit)
     reasons = {"provider_error": "provider error", "step_limit": f"stopped after {settings.max_steps} steps",
                "internal_error": "internal error"}
     return AgentOutcome(False, result.outcome, reasons.get(result.outcome, result.outcome))

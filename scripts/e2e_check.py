@@ -141,6 +141,9 @@ check("factory stages start in fixed order", started.index("requirements") < sta
 d = r.store.dir
 check("factory ground-truth files created", all((d / n).exists() for n in ("spec.md", "design.md", "tasks.md", "tests.md", "docs.md", "trace.md", "summary.json")))
 check("factory trace links REQ to DES/TASK/TEST/DOC", "| REQ-1 | DES-1 | TASK-1 | TEST-1 | DOC-1 |" in (d / "trace.md").read_text())
+check("factory quality, security, release and acceptance artifacts created",
+      all((d / n).exists() for n in ("code-review.md", "security.md", "release.md", "acceptance.md")) and (d.parent.parent.parent / "CHANGELOG.md").exists())
+check("factory new stages run after the classic ones", started.index("quality") > started.index("debugging") and started.index("release") > started.index("security") and started.index("acceptance") > started.index("release"), str(started))
 vals = [e.data["ok"] for e in r.bus.since(0) if e.type == "validation" and e.stage == "design"]
 arch = [p for c, p in zip(fac.created, fac.providers) if c.role == "Architect"]
 check("validator rejects bad design and the agent corrects it",

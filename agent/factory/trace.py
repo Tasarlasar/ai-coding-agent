@@ -47,3 +47,31 @@ def build_trace(docs: Mapping[str, Document]) -> str:
     lines += ["", "## Orphans", ""]
     lines += [f"- {o}" for o in orphans] or ["- none"]
     return "\n".join(lines) + "\n"
+
+def matrix_gaps(docs: Mapping[str, Document], tests_passed: bool | None, expected: tuple = ("TASK", "TEST", "DOC")) -> list[str]:
+    """Gaps in the traceability matrix: a must requirement without DES, TASK, TEST or DOC, and failing tests.
+
+    `expected` names the links the configured stages can produce (DES is always expected).
+    Each gap starts with the REQ ID (or `tests`) followed by a colon and the reason.
+    """
+    reqs, dess = _entries(docs, "REQ"), _entries(docs, "DES")
+    tasks, tests, doc_entries = _entries(docs, "TASK"), _entries(docs, "TEST"), _entries(docs, "DOC")
+    out: list[str] = []
+    for r in reqs:
+        if r.fields.get("priority") != "must" or r.fields.get("status") == "dropped":
+            continue
+        ds = [d.id for d in dess if r.id in d.list_field("covers")]
+        missing = []
+        if not ds:
+            missing.append("DES")
+        if "TASK" in expected and not [t for t in tasks if r.id in t.list_field("reqs") or set(ds) & set(t.list_field("implements"))]:
+            missing.append("TASK")
+        if "TEST" in expected and not [t for t in tests if r.id in t.list_field("verifies")]:
+            missing.append("TEST")
+        if "DOC" in expected and not [x for x in doc_entries if set(ds) & set(x.list_field("describes"))]:
+            missing.append("DOC")
+        if missing:
+            out.append(f"{r.id}: no {', '.join(missing)}")
+    if tests_passed is False:
+        out.append("tests: the last test run failed")
+    return out

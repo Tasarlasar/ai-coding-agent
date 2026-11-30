@@ -105,8 +105,8 @@ def test_reviewer_step_budget_has_a_roomier_default_and_is_configurable():
     from agent.factory.roles import ROLES
     base = config.load_settings(None, {"model": "m"}).settings
     Settings = lambda **kw: replace(base, **kw)  # noqa: E731
-    assert ROLES["Reviewer"].default_max_steps == 12
-    assert resolve_role_model("Reviewer", FactorySettings(), base).max_steps == 12
+    assert ROLES["Reviewer"].default_max_steps == 16
+    assert resolve_role_model("Reviewer", FactorySettings(), base).max_steps == 16
     fs = FactorySettings(roles={"Reviewer": {"max_steps": 20}})
     assert resolve_role_model("Reviewer", fs, base).max_steps == 20
     # an explicit global --max-steps still caps the default but not an explicit per-role value

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-ID_RE = re.compile(r"^(REQ|DES|TASK|TEST|DOC|UNKNOWN)-[1-9][0-9]*$")
+ID_RE = re.compile(r"^(REQ|DES|TASK|TEST|DOC|CR|SEC|REV|UNKNOWN)-[1-9][0-9]*$")
 ID_ANY_RE = re.compile(r"^([A-Za-z]+)-(\d+)$")
 STATUSES = ("draft", "final", "dropped")
 REQUIRED_FRONT = ("id", "stage", "author", "status")

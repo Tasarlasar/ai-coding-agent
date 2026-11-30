@@ -6,7 +6,7 @@ from typing import Callable
 
 READ_TOOLS = ("read_file", "list_dir", "search")
 ALL_TOOLS = ("read_file", "write_file", "edit_file", "list_dir", "search", "run_shell")
-FORBIDDEN_DEV = ("tests/", "docs/", ".factory/", ".agent/")
+FORBIDDEN_DEV = ("tests/", "docs/", ".factory/", ".agent/", ".github/", "scripts/", "CHANGELOG.md", "VERSION")
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,10 @@ def _developer(ctx: ScopeContext) -> tuple:
     return tuple(p for p in ctx.owns if not p.startswith(FORBIDDEN_DEV) and p.split("/")[0] not in ("tests", "docs"))
 
 
+def _reviewer_scope(ctx: ScopeContext) -> tuple:
+    extra = ("code-review.md", "handoffs/quality.md") if ctx.stage == "quality" else ()
+    return _run(ctx, f"reviews/{ctx.stage}.md", *extra)
+DEVOPS_FILES = ("CHANGELOG.md", "VERSION", "scripts/**", ".github/workflows/**", "Dockerfile", ".dockerignore", "Makefile")
 ROLES: dict[str, RoleSpec] = {}
 
 
@@ -64,7 +68,7 @@ Task: write design.md (sections Overview, Decisions) and tasks.md (section Tasks
 Every REQ must be covered by a DES entry: '### DES-n: title', fields covers: [REQ-n], interfaces: none, or
 interfaces: see below with exactly one fenced python or text block holding the signatures.
 Every DES must be implemented by a TASK: '### TASK-n: title', fields implements: [DES-n], reqs: [REQ-n],
-owns: [relative file paths, never tests/ or docs/], depends: [TASK-n] or [], role: Developer.
+owns: [relative file paths, never tests/, docs/, scripts/, .github/, CHANGELOG.md or VERSION], depends: [TASK-n] or [], role: Developer.
 Tasks that can run in parallel must own different files. Also write handoffs/design.md ('## Summary').""",
               READ_TOOLS + ("write_file", "unknown"),
               lambda c: _run(c, "design.md", "tasks.md", "handoffs/design.md"), 15))
@@ -93,8 +97,40 @@ _add(RoleSpec("Reviewer", _COMMON + """
 Task: review the stage artifact against the requirements. Write reviews/<stage>.md with sections Verdict and
 Notes. The Verdict section contains one line 'verdict: approve' or 'verdict: revise'. For the coding stage
 list each task to redo on its own line in Notes as 'TASK-n: what to fix'. Approve unless something is
-wrong, missing or contradicts the requirements.""",
+wrong, missing or contradicts the requirements.
+For the quality stage you are the code-quality reviewer: read the changed source files and write
+code-review.md (sections Summary, Findings). Each finding is '### CR-n: title' with fields severity
+(high|medium|low), file (an existing workspace path) and status (open|fixed|accepted). Judge readability,
+structure, naming, error handling, duplication and fit with the design. You may not change code. If there is
+nothing to report, write one low 'status: accepted' entry saying what you checked.""",
               READ_TOOLS + ("write_file",),
-              lambda c: _run(c, f"reviews/{c.stage}.md"), 12))
+              _reviewer_scope, 16))
 
+_add(RoleSpec("SecurityAuditor", _COMMON + """
+Task: audit the implemented code for security problems. Read the files named in the task and search for
+hard-coded secrets, shell or SQL injection, unsafe deserialization, path traversal, unvalidated input and
+risky dependencies. You may not change code. Write security.md (sections Scan, Findings). Scan lists what you
+checked. Each finding is '### SEC-n: title' with fields severity (high|medium|low), category
+(secret|dependency|permission|shell-injection|other), file (an existing workspace path), status
+(open|fixed|accepted|false_positive) and rationale (one sentence). A finding you judge harmless is
+false_positive or accepted with the reason. If you find nothing, write one low 'status: accepted' entry
+saying what you checked. Open high findings fail the run.""",
+              READ_TOOLS + ("write_file", "unknown"),
+              lambda c: _run(c, "security.md", "handoffs/security.md"), 12))
+_add(RoleSpec("DevOps", _COMMON + """
+Task: prepare the release. Write CHANGELOG.md (Keep a Changelog headings; every list item cites a REQ ID and
+you never invent features), a VERSION file with a x.y.z version, and release.md (section Release) with one
+entry '### REV-n: Release x.y.z' and fields version, tag (v<version>) and files: [paths you wrote]. You may also
+write scripts/, .github/workflows/, Dockerfile, .dockerignore and Makefile when the design calls for them. Never
+create tags, never push, never use sudo.""",
+              READ_TOOLS + ("write_file", "edit_file", "unknown"),
+              lambda c: DEVOPS_FILES + _run(c, "release.md", "handoffs/release.md"), 15))
+_add(RoleSpec("Integrator", _COMMON + """
+Task: decide whether the delivered software meets the requirements. Use the traceability matrix, the test
+result, the review and security findings you are given. Write acceptance.md (sections Verdict, Gaps). The
+Verdict section has one line 'verdict: accepted', 'verdict: accepted_with_gaps' or 'verdict: rejected'. Gaps
+lists every requirement without a design, task, passing test or document, each citing its REQ ID, or 'none'.
+Never answer 'accepted' while a gap exists.""",
+              READ_TOOLS + ("write_file",),
+              lambda c: _run(c, "acceptance.md", "handoffs/acceptance.md"), 12))
 ROLE_NAMES = tuple(ROLES)

@@ -12,7 +12,7 @@ PRIORITY_RANK = {"could": 0, "should": 1, "must": 2}
 @dataclass(frozen=True)
 class SliceRequest:
     """What the agent is about to do. `kind` selects the rule; `task_ids` names cited tasks."""
-    kind: str  # analyst|architect|coding|debug|tester|writer_draft|writer_final|reviewer
+    kind: str  # analyst|architect|coding|debug|tester|writer_draft|writer_final|reviewer|quality|security|release|acceptance
     task_ids: tuple = ()
     stage: str | None = None
     idea: str = ""
@@ -95,6 +95,15 @@ def build_slice(req: SliceRequest, docs: Mapping[str, Document], handoff: str | 
                 parts.append((t.id, f"{t.id}: owns {', '.join(t.list_field('owns'))}", None))
             for t in _all(docs, "TEST"):
                 parts.append((t.id, f"{t.id}: {t.title} file={t.fields.get('file', '')}", None))
+    elif kind in ("quality", "security"):
+        # interfaces and file ownership only; the agent reads the source itself
+        parts = [(d.id, render_entry(d), None) for d in _all(docs, "DES")]
+        parts += [(t.id, f"{t.id}: owns {', '.join(t.list_field('owns'))}", None) for t in _all(docs, "TASK")]
+    elif kind in ("release", "acceptance"):
+        parts = [(r.id, f"{r.id}: {r.title} [{r.fields.get('priority', '?')}]", r.fields.get("priority"))
+                 for r in reqs]
+        if kind == "release":
+            parts += [(x.id, f"{x.id}: {x.title} file={x.fields.get('file', '')}", None) for x in _all(docs, "DOC")]
     elif kind == "reviewer":
         for r in reqs:
             parts.append((r.id, f"{r.id}: {r.title} [{r.fields.get('priority', '?')}]", None))

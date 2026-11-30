@@ -3,19 +3,24 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Mapping
+from typing import Callable, Mapping
 
 from agent.factory.formats import (ID_RE, REQUIRED_FRONT, STATUSES, Document, Entry,
                                    fenced_blocks)
 
 FILE_TYPE = {"spec.md": "REQ", "design.md": "DES", "tasks.md": "TASK", "tests.md": "TEST",
-             "docs.md": "DOC", "questions.md": "UNKNOWN"}
+             "docs.md": "DOC", "questions.md": "UNKNOWN", "code-review.md": "CR",
+             "security.md": "SEC", "release.md": "REV"}
 REQUIRED_SECTIONS = {
     "spec.md": ("Summary", "Requirements", "Assumptions", "Out of scope"),
     "design.md": ("Overview", "Decisions"),
     "tasks.md": ("Tasks",),
     "tests.md": ("Strategy", "Tests"),
     "docs.md": ("Documents",),
+    "code-review.md": ("Summary", "Findings"),
+    "security.md": ("Scan", "Findings"),
+    "release.md": ("Release",),
+    "acceptance.md": ("Verdict", "Gaps"),
 }
 REQUIRED_FIELDS = {
     "REQ": ("priority", "acceptance"),
@@ -24,11 +29,24 @@ REQUIRED_FIELDS = {
     "TEST": ("verifies", "file"),
     "DOC": ("describes", "file"),
     "UNKNOWN": ("default", "asked_by"),
+    "CR": ("severity", "file", "status"),
+    "SEC": ("severity", "category", "file", "status", "rationale"),
+    "REV": ("version", "tag"),
 }
+# allowed values of enumerated fields, per entry type
+ENUM_FIELDS = {
+    "CR": {"severity": ("high", "medium", "low"), "status": ("open", "fixed", "accepted")},
+    "SEC": {"severity": ("high", "medium", "low"), "status": ("open", "fixed", "accepted", "false_positive"),
+            "category": ("secret", "dependency", "permission", "shell-injection", "other")},
+}
+VERDICTS = ("accepted", "accepted_with_gaps", "rejected")
+_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 REF_FIELDS = {"covers": "REQ", "implements": "DES", "reqs": "REQ", "depends": "TASK",
               "verifies": "REQ", "task": "TEST_TASK", "describes": "DES"}
 STAGE_FILES = {"requirements": ("spec.md",), "design": ("design.md", "tasks.md"),
-               "coding": ("tasks.md",), "testing": ("tests.md",), "documentation": ("docs.md",)}
+               "coding": ("tasks.md",), "testing": ("tests.md",), "documentation": ("docs.md",),
+               "quality": ("code-review.md",), "security": ("security.md",), "release": ("release.md",),
+               "acceptance": ("acceptance.md",)}
 MAX_TASK_NUMBER = 899
 _GLOB = re.compile(r"[*?\[\]{}]")
 
@@ -51,6 +69,8 @@ class ValidationContext:
     skipped: frozenset = frozenset()
     done_tasks: frozenset = frozenset()
     max_tasks: int = 30
+    file_exists: Callable[[str], bool] | None = None  # workspace path check for findings (None = skip)
+    gaps: tuple = ()  # must-requirement gaps found by the acceptance matrix
 
 
 def _num(id_: str) -> int:
@@ -173,7 +193,8 @@ def _check_tasks(name: str, doc: Document, ctx: ValidationContext, out: list[Pro
             out.append(Problem("task_no_owns", name, t.id, t.line, f"{t.id} owns no files"))
         for p in owns:
             bad = (p.startswith("/") or ".." in p.split("/") or "\0" in p
-                   or p.startswith((".factory", ".agent", "tests/", "docs/"))
+                   or p.startswith((".factory", ".agent", "tests/", "docs/", ".github/", "scripts/"))
+                   or p in ("CHANGELOG.md", "VERSION")
                    or p in ("tests", "docs") or _GLOB.search(p) or "\\" in p)
             if bad:
                 out.append(Problem("bad_owns", name, t.id, t.line, f"{t.id}: invalid owns path '{p}'"))
@@ -209,6 +230,60 @@ def _check_files(name: str, doc: Document, out: list[Problem]) -> None:
             out.append(Problem("bad_doc_file", name, e.id, e.line, f"{e.id}: file '{f}' must be under docs/ or README.md"))
 
 
+def _safe_rel(path: str) -> bool:
+    return bool(path) and not (path.startswith("/") or ".." in path.split("/") or "\0" in path or "\\" in path)
+def _check_findings(name: str, doc: Document, ctx: ValidationContext, out: list[Problem]) -> None:
+    """CR, SEC and REV entries: enumerated values, cited files that exist, release version format."""
+    for e in doc.entries:
+        for key, allowed in ENUM_FIELDS.get(e.type, {}).items():
+            value = e.fields.get(key)
+            if isinstance(value, str) and value and value not in allowed:
+                out.append(Problem("bad_value", name, e.id, e.field_lines.get(key, e.line),
+                                   f"{e.id}: {key} must be one of {', '.join(allowed)}"))
+        f = e.fields.get("file")
+        if e.type in ("CR", "SEC") and isinstance(f, str) and f:
+            if not _safe_rel(f) or f.startswith((".factory", ".agent")):
+                out.append(Problem("bad_file", name, e.id, e.line, f"{e.id}: file '{f}' is not a workspace path"))
+            elif ctx.file_exists is not None and not ctx.file_exists(f):
+                out.append(Problem("bad_file", name, e.id, e.line, f"{e.id}: file '{f}' does not exist"))
+        if e.type == "SEC" and e.fields.get("status") == "false_positive" and not str(e.fields.get("rationale", "")).strip():
+            out.append(Problem("missing_field", name, e.id, e.line, f"{e.id}: a false positive needs a rationale"))
+        if e.type == "REV":
+            version, tag = e.fields.get("version"), e.fields.get("tag")
+            if isinstance(version, str) and not _VERSION.match(version):
+                out.append(Problem("bad_version", name, e.id, e.field_lines.get("version", e.line),
+                                   f"{e.id}: version must look like 1.2.3"))
+            elif isinstance(version, str) and isinstance(tag, str) and tag != f"v{version}":
+                out.append(Problem("bad_version", name, e.id, e.field_lines.get("tag", e.line),
+                                   f"{e.id}: tag must be v{version}"))
+def acceptance_verdict(doc: Document | None) -> str | None:
+    """Return accepted, accepted_with_gaps or rejected from acceptance.md, else None."""
+    m = re.search(r"(?m)^verdict:\s*(accepted_with_gaps|accepted|rejected)\s*$", doc.text) if doc else None
+    return m.group(1) if m else None
+def _check_acceptance(name: str, doc: Document, ctx: ValidationContext, out: list[Problem]) -> None:
+    verdict = acceptance_verdict(doc)
+    if verdict is None:
+        out.append(Problem("bad_verdict", name, None, None,
+                           "a line 'verdict: accepted', 'verdict: accepted_with_gaps' or 'verdict: rejected' is required"))
+        return
+    if verdict == "accepted" and ctx.gaps:
+        out.append(Problem("acceptance_contradiction", name, None, None,
+                           "verdict accepted contradicts the matrix gaps: " + "; ".join(ctx.gaps[:5])))
+    gaps_text = doc.text.split("## Gaps", 1)[-1]
+    for gap in ctx.gaps:
+        gid = gap.split(":", 1)[0]
+        if gid not in gaps_text:
+            out.append(Problem("gap_not_reported", name, gid, None, f"the Gaps section must cite {gid} ({gap})"))
+def blocking_findings(stage: str, docs: Mapping[str, Document]) -> list[str]:
+    """Human readable reasons a quality, security or acceptance stage must fail even though it validates."""
+    if stage == "acceptance":
+        return ["acceptance verdict is rejected"] if acceptance_verdict(docs.get("acceptance.md")) == "rejected" else []
+    name = {"quality": "code-review.md", "security": "security.md"}.get(stage)
+    doc = docs.get(name) if name else None
+    if doc is None:
+        return []
+    return [f"{e.id} is an open high-severity finding" for e in doc.entries
+            if e.type in ("CR", "SEC") and e.fields.get("severity") == "high" and e.fields.get("status") == "open"]
 def _check_coverage(stage: str, docs: Mapping[str, Document], out: list[Problem]) -> None:
     def entries(file: str, type_: str) -> list[Entry]:
         return [e for e in docs[file].entries if e.type == type_] if file in docs else []
@@ -268,6 +343,9 @@ def validate_stage(stage: str, docs: Mapping[str, Document], prev: Mapping[str, 
         _check_refs(name, doc, ids, out)
         _check_files(name, doc, out)
         _check_interfaces(name, doc, out)
+        _check_findings(name, doc, ctx, out)
+        if name == "acceptance.md":
+            _check_acceptance(name, doc, ctx, out)
         if name == "tasks.md":
             _check_tasks(name, doc, ctx, out)
         if name in ("spec.md", "design.md"):
