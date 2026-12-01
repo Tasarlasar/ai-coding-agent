@@ -7,6 +7,7 @@ export const TOP_ITEMS = [
   { id: 'scm', icon: 'source-control', label: 'Source Control' },
   { id: 'factory', icon: 'factory', label: 'Run and Factory' },
   { id: 'mcp', icon: 'plug', label: 'MCP Servers' },
+  { id: 'skills', icon: 'book', label: 'Skills' },
   { id: 'chat', icon: 'chat', label: 'Agent Chat' },
 ];
 export const BOTTOM_ITEMS = [{ id: 'settings', icon: 'gear', label: 'Settings' }];

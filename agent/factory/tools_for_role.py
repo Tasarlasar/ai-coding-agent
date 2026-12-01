@@ -128,4 +128,8 @@ def tools_for_role(role: RoleSpec, store: RunStore, bus=None, task_id: str | Non
         for name in role.mcp_tools:
             if name in available:
                 out[name] = available[name]
+
+    if skill_registry is not None and role.skills:
+        from agent.skills.tool import use_skill_tool
+        out["use_skill"] = use_skill_tool(skill_registry)
     return out

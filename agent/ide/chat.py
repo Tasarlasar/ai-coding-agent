@@ -159,7 +159,10 @@ class ChatSession:
                          **(self.svc.mcp.all_tools() if getattr(self.svc, "mcp", None) else {})}
                 loop = AgentLoop(provider, self.svc.changes.wrap_tools(tools, None, run_id, review_mode, run_id), workspace,
                                  settings, gate, ContextManager(provider, settings, lambda m: emit("warning", m)),
-                                 ChangeLog(workspace), emit, cancel=self.cancel, on_event=on_event)
+                                 ChangeLog(workspace), emit, cancel=self.cancel, on_event=on_event,
+                                 skill_registry=getattr(self.svc, "skills", None),
+                                 skill_index=(self.svc.skill_index()
+                                              if getattr(self.svc, "skills", None) else ""))
                 result = loop.run_task(text)
                 bus.publish("done", outcome=result.outcome, steps=result.steps, final_text=result.final_text)
             except Exception:  # noqa: BLE001

@@ -79,6 +79,25 @@ class RunContext:
             return [p for (_, pats, s, e) in self.scope_log for p in [pats]
                     if s <= end and (e is None or e >= start)]
 
+    def skill_prompt(self, spec_role) -> str:
+        """The role prompt plus the bodies of its declared skills (instructions upfront)."""
+        prompt = spec_role.prompt
+        if self.skill_registry is not None and spec_role.skills:
+            parts = []
+            for name in spec_role.skills:
+                skill = self.skill_registry.get(name)
+                if skill is not None:
+                    parts.append(f"## Skill: {skill.name}\n\n{self.skill_registry.body(skill)}")
+            if parts:
+                prompt = f"{prompt}\n\n" + "\n\n".join(parts)
+        return prompt
+
+    def skill_index_for(self, spec_role) -> str:
+        """The always-included index (empty string when there is no registry)."""
+        if self.skill_registry is None:
+            return ""
+        return self.skill_registry.index_snippet()
+
 
 @dataclass
 class AgentOutcome:
@@ -161,8 +180,10 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
     if rc.tool_wrapper is not None:
         tools = rc.tool_wrapper(tools, role, node_id, rc.store.run_id)
     loop = AgentLoop(provider, tools, rc.workspace, settings,
-                     gate, context, changelog, emit, system_prompt=spec_role.prompt, cancel=rc.cancel,
-                     on_event=on_event)
+                     gate, context, changelog, emit,
+                     system_prompt=rc.skill_prompt(spec_role), cancel=rc.cancel,
+                     on_event=on_event, skill_registry=rc.skill_registry,
+                     skill_index=rc.skill_index_for(spec_role))
     where = ", ".join(patterns) or "(none)"
     request = (f"{task_line}\n\nGround truth (read-only):\n{slice_text}\n\nFiles you may write: {where}"
                + (f"\n\n{extra}" if extra else ""))[:MAX_REQUEST_CHARS]

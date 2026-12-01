@@ -21,6 +21,7 @@ import { onPermissionRequest, onPermissionResolved, restorePermissions, setPermi
 import { applyEditorPrefs, initSettings, showSettings } from './settings.js';
 import { initWelcome, markSeen, renderWelcome, wantWelcome } from './views/welcome.js';
 import { mountMcp, onMcpStatus, unmountMcp } from './views/mcp-settings.js';
+import { mountSkills, unmountSkills } from './views/skills.js';
 import { installShortcuts } from './shortcuts.js';
 import { app, store } from './store.js';
 import { openTerminal, terminalOpen, focusTerminal, setTerminalTheme } from './terminal.js';
@@ -142,6 +143,7 @@ function setView(name) {
   unmountSearch();
   unmountScm();
   unmountMcp();
+  unmountSkills();
   if (name !== 'diff') disposeDiffView();
   if (name !== 'gitdiff') disposeGitDiff();
   if (EDITOR_VIEWS.has(name) || name === 'diff' || name === 'gitdiff') {
@@ -155,6 +157,7 @@ function setView(name) {
     clear(center);
     if (name === 'factory') { mountFactorySide(side); renderFactoryView(); }
     else if (name === 'mcp') { mountMcp(side, center); }
+    else if (name === 'skills') { mountSkills(side, center); }
     else if (name !== 'settings') side.append(h('div', { class: 'side-head', text: 'Activity' }),
       h('div', { class: 'muted', style: 'padding:0 10px', text: 'What agents changed, by role and run.' }));
     if (name === 'settings') showSettings(side);

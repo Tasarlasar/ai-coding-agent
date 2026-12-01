@@ -21,6 +21,7 @@ from agent.ide.security import read_json, MAX_FILE_BODY
 from agent.ide.watcher import Watcher
 from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.mcp.config import record_mcp_confirmed, set_mcp_enabled
+from agent.skills import SkillRegistry
 
 if TYPE_CHECKING:  # pragma: no cover
     from agent.ide.app import IdeServer
@@ -57,6 +58,11 @@ class Services:
             load_mcp_configs(cfg.workspace.root), cfg.workspace,
             self.settings.effective().settings, confirm=None, connect_async=True,
             on_status=lambda row: self.hub.publish_ide("mcp_status_changed", **row))
+        self.skills = SkillRegistry(cfg.workspace.root,
+                                     body_max_chars=getattr(
+                                         self.settings.effective().settings,
+                                         "skill_body_max_chars", 4000))
+        self.skill_pins: set[str] = set()
         self.chat = ChatSession(self)
         self.factory = FactoryService(self)
         self.files.on_user_change = self.factory.note_user_change
@@ -84,6 +90,36 @@ class Services:
         out = {"context_tokens": None, "context_budget": None, "run_tokens": metrics.get("tokens")}
         out.update(self.last_usage)
         return out
+
+    def skill_index(self) -> str:
+        """The always-included skill index plus the bodies of session-pinned skills."""
+        reg = self.skills
+        parts = [reg.index_snippet()]
+        for name in sorted(self.skill_pins):
+            skill = reg.get(name)
+            if skill is not None:
+                parts.append(f"## Skill: {skill.name}\n\n{reg.body(skill)}")
+        return "\n\n".join(p for p in parts if p)
+
+    def pin_skill(self, name: str) -> bool:
+        """Pin a skill for this server session (exact match required)."""
+        if self.skills.get(name) is None:
+            return False
+        self.skills.pin(name)
+        self.skill_pins.add(name)
+        return True
+
+    def unpin_skill(self, name: str) -> None:
+        """Remove a session pin."""
+        self.skill_pins.discard(name)
+        self.skills.unpin(name)
+
+    def skill_payloads(self) -> list[dict]:
+        """Serializable skill list for the REST API and the panel."""
+        return [{
+            "name": s.name, "description": s.description, "when_to_use": s.when_to_use,
+            "source": s.source, "pinned": s.name in self.skill_pins,
+        } for s in self.skills.all()]
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         """Called once the server is listening."""
@@ -350,6 +386,36 @@ def register(app: web.Application, server: "IdeServer") -> None:
         return web.json_response({"name": name, "connected": connected,
                                   "servers": await blocking(svc.mcp.status)})
 
+    # ---- Skills routes (list, body, session pin) ----
+
+    async def skills_list(request: web.Request) -> web.Response:
+        return web.json_response({"skills": svc.skill_payloads()})
+
+    async def skill_get(request: web.Request) -> web.Response:
+        name = request.match_info["name"]
+        skill = svc.skills.get(name)
+        if skill is None:
+            return error(404, "not_found", f"no skill named {name!r}")
+        return web.json_response({
+            "name": skill.name, "description": skill.description,
+            "when_to_use": skill.when_to_use, "source": skill.source,
+            "body": svc.skills.body(skill),
+            "pinned": name in svc.skill_pins,
+        })
+
+    async def skill_pin(request: web.Request) -> web.Response:
+        name = request.match_info["name"]
+        if not svc.pin_skill(name):
+            return error(404, "not_found", f"no skill named {name!r}")
+        return web.json_response({"name": name, "pinned": True,
+                                  "skills": svc.skill_payloads()})
+
+    async def skill_unpin(request: web.Request) -> web.Response:
+        name = request.match_info["name"]
+        svc.unpin_skill(name)
+        return web.json_response({"name": name, "pinned": False,
+                                  "skills": svc.skill_payloads()})
+
     app.router.add_get("/", index)
     app.router.add_get("/api/git/status", git_status)
     app.router.add_get("/api/git/branch", git_branch)
@@ -363,6 +429,10 @@ def register(app: web.Application, server: "IdeServer") -> None:
     app.router.add_post("/api/mcp/toggle", mcp_toggle)
     app.router.add_post("/api/mcp/confirm", mcp_confirm)
     app.router.add_post("/api/mcp/retry", mcp_retry)
+    app.router.add_get("/api/skills", skills_list)
+    app.router.add_get("/api/skills/{name}", skill_get)
+    app.router.add_post("/api/skills/{name}/pin", skill_pin)
+    app.router.add_delete("/api/skills/{name}/pin", skill_unpin)
     app.router.add_get("/api/search", search_get)
     app.router.add_get("/api/files/list", files_list)
     app.router.add_get("/ws", svc.hub.handler)

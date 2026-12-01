@@ -85,7 +85,8 @@ have code yet). Then write tests.md (sections Strategy, Tests) with 'test_comman
 matter and entries '### TEST-n: title' with fields verifies: [REQ-n], file: tests/<file>.py.
 Every must requirement needs a TEST. Also write handoffs/testing.md ('## Summary').""",
               READ_TOOLS + ("write_file", "edit_file", "run_shell", "unknown"),
-              lambda c: ("tests/**",) + _run(c, "tests.md", "handoffs/testing.md"), 25))
+              lambda c: ("tests/**",) + _run(c, "tests.md", "handoffs/testing.md"), 25,
+              skills=("write-tests",)))
 _add(RoleSpec("Debugger", _COMMON + """
 Task: make the failing tests pass by fixing the source files you are allowed to change. Do not change
 tests. Read the failing output you are given, find the cause, fix it, and explain the fix in one sentence.""",

@@ -73,4 +73,8 @@ export const api = {
   mcpToggle: (name, enabled) => request('POST', '/api/mcp/toggle', { name, enabled }),
   mcpConfirm: (name) => request('POST', '/api/mcp/confirm', { name }),
   mcpRetry: (name) => request('POST', '/api/mcp/retry', { name }),
+  skillList: () => request('GET', '/api/skills'),
+  skillGet: (name) => request('GET', `/api/skills/${encodeURIComponent(name)}`),
+  skillPin: (name) => request('POST', `/api/skills/${encodeURIComponent(name)}/pin`),
+  skillUnpin: (name) => request('DELETE', `/api/skills/${encodeURIComponent(name)}/pin`),
 };
