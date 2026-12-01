@@ -2,6 +2,7 @@
 import json, os, subprocess, sys, tempfile
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
 tmp = Path(tempfile.mkdtemp()).resolve()
 os.environ["AGENT_CONFIG_DIR"] = str(tmp / "gcfg")
 for k in list(os.environ):
@@ -225,6 +226,28 @@ check("iterate run passes and re-runs only the affected task", base8.outcome == 
       and "TASK-3" in ran9 and "TASK-1" not in ran9 and "TASK-2" not in ran9, str(ran9))
 check("iterate appends the changelog and applies the CR", (wsp8 / "CHANGELOG.md").read_text().index("## [0.2.0]") < (wsp8 / "CHANGELOG.md").read_text().index("## [0.1.0]")
       and _it.read_cr_status(wsp8, "CR-1") == "applied")
+
+# msh presence: the three new subsystems import and expose their key APIs
+import agent.mcp as _mcp  # noqa: E402
+import agent.skills as _skills  # noqa: E402
+import agent.hooks as _hooks  # noqa: E402
+check("mcp package exposes client+registry",
+      all(hasattr(_mcp, n) for n in ("MCPClient", "MCPRegistry", "MCPServerConfig", "MCPResult")),
+      dir(_mcp))
+check("skills package exposes registry+tool",
+      all(hasattr(_skills, n) for n in ("SkillRegistry", "Skill", "use_skill_tool", "build_index")),
+      dir(_skills))
+check("hooks package exposes runner+events",
+      all(hasattr(_hooks, n) for n in ("HookRunner", "HookConfig", "load_hooks", "HOOK_EVENTS",
+                                       "build_payload")),
+      dir(_hooks))
+from agent import config as _cfg  # noqa: E402
+_builtin_dir = ROOT / "agent" / "skills_builtin"
+_skill_names = sorted(p.name for p in _builtin_dir.iterdir() if (p / "SKILL.md").is_file())
+check("five builtin skills present", _skill_names == ["code-review", "debug-loop-discipline",
+                                                      "docs-update", "git-commit-hygiene",
+                                                      "write-tests"], str(_skill_names))
+check("mcp category is a permission category", "mcp" in _cfg.CATEGORIES, str(_cfg.CATEGORIES))
 bad = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(bad)}/{len(results)} passed")
 sys.exit(1 if bad else 0)

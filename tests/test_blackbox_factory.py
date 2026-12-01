@@ -15,3 +15,9 @@ def test_blackbox_factory_stack(stack):
         pytest.skip("node is not installed")
     rep = bb.run_stack(stack)
     assert rep.checks and not rep.failed, "\n".join(f"{c.name}: {c.detail}" for c in rep.failed)
+
+
+@pytest.mark.blackbox
+def test_blackbox_msh_subsystems():
+    rep = bb.run_msh()
+    assert rep.checks and not rep.failed, "\n".join(f"{c.name}: {c.detail}" for c in rep.failed)

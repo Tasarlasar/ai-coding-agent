@@ -641,6 +641,79 @@ def run_stack(stack: str) -> Report:
     return rep
 
 
+def run_msh() -> Report:
+    """Black-box coverage for the msh subsystems: hooks during a real run, blocked stages, skills."""
+    rep = Report("msh")
+    tmp = Path(tempfile.mkdtemp(prefix="bbmsh-")).resolve()
+    old_cfg = os.environ.get("AGENT_CONFIG_DIR")
+    os.environ["AGENT_CONFIG_DIR"] = str(tmp / "gcfg")
+    try:
+        from agent.hooks import HookRunner, load_hooks
+        from agent.skills import SkillRegistry
+
+        # 1) a passing run with post_tool_use recorder + prompt hook
+        ws = tmp / "run1"
+        hooklog = tmp / "hooks.jsonl"
+        (ws / ".agent").mkdir(parents=True, exist_ok=True)
+        (ws / ".agent" / "hooks.json").write_text(json.dumps({"version": 1, "hooks": [
+            {"id": "rec", "event": "post_tool_use", "match": "", "action": "shell",
+             "command": ["/usr/bin/tee", "-a", str(hooklog)]},
+            {"id": "style", "event": "post_tool_use", "action": "prompt",
+             "snippet": "Prefer explicit imports.", "priority": 1},
+        ]}))
+        runner = make_runner(ws, make_factory("python-cli"),
+                             hook_runner=HookRunner(load_hooks(ws), ws, "msh-1"))
+        res = runner.run()
+        rep.add("run with hooks passes", res.outcome == "passed" and res.exit_code == 0,
+                f"{res.outcome} {res.report[-200:]}")
+        rows = []
+        if hooklog.exists():
+            rows = [json.loads(l) for l in hooklog.read_text().splitlines() if l.strip()]
+        rep.add("post_tool_use hooks fired during the run",
+                any(r["event"] == "post_tool_use" for r in rows), len(rows))
+        rep.add("hook payloads carry tool names",
+                any(r.get("tool") for r in rows if r["event"] == "post_tool_use"), "")
+
+        # 2) a blocking pre-stage hook fails closed and is reported
+        from agent.hooks import HookConfig
+        ws2 = tmp / "run2"
+        ws2.mkdir(parents=True, exist_ok=True)
+        block = HookConfig(id="freeze-testing", event="pre_factory_stage", match="^testing$",
+                           action="shell",
+                           command=("/bin/sh", "-c", "printf 'testing frozen' >&2; exit 2"),
+                           snippet="", cwd=None, timeout_s=5.0, env={}, priority=0,
+                           enabled=True, source="workspace")
+        runner2 = make_runner(ws2, make_factory("python-cli"),
+                              hook_runner=HookRunner([block], ws2, "msh-2"))
+        res2 = runner2.run()
+        blocked = (res2.summary or {}).get("blocked_by_hook", {})
+        rep.add("blocking pre-stage hook fails closed", res2.outcome != "passed", res2.outcome)
+        rep.add("blocked stage reported in summary", bool(blocked.get("testing")), blocked)
+        rep.add("block reason reaches the report",
+                any("blocked_by_hook" in w for w in res2.warnings), res2.warnings[-3:])
+
+        # 3) skills: builtins load, the tester role grants use_skill
+        reg = SkillRegistry(tmp / "run1")
+        names = {s.name for s in reg.all()}
+        rep.add("builtin skills load", {"write-tests", "code-review"} <= names, names)
+        from agent.factory.roles import ROLES
+        from agent.factory.store import RunStore
+        from agent.factory.tools_for_role import tools_for_role
+        store = RunStore.create(tmp / "run1")
+        tools = tools_for_role(ROLES["Tester"], store, skill_registry=reg)
+        rep.add("tester role gets use_skill", "use_skill" in tools, sorted(tools)[:8])
+        rep.add("use_skill returns the body",
+                tools["use_skill"].run({"name": "write-tests"}, None).ok
+                and "pytest" in tools["use_skill"].run({"name": "write-tests"}, None).content, "")
+    finally:
+        if old_cfg is None:
+            os.environ.pop("AGENT_CONFIG_DIR", None)
+        else:
+            os.environ["AGENT_CONFIG_DIR"] = old_cfg
+        shutil.rmtree(tmp, ignore_errors=True)
+    return rep
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--stack", action="append", choices=STACKS, help="limit to a stack (repeatable)")
@@ -654,6 +727,13 @@ def main(argv: list[str] | None = None) -> int:
             failed += not c.ok
             print(f"{'PASS' if c.ok else 'FAIL'}: {c.name}" + (f" -> {c.detail}" if c.detail else ""))
         print(f"-- {stack}: {len(rep.checks) - len(rep.failed)}/{len(rep.checks)} in {time.time() - t0:.1f}s")
+    t0 = time.time()
+    rep = run_msh()
+    for c in rep.checks:
+        total += 1
+        failed += not c.ok
+        print(f"{'PASS' if c.ok else 'FAIL'}: {c.name}" + (f" -> {c.detail}" if c.detail else ""))
+    print(f"-- msh: {len(rep.checks) - len(rep.failed)}/{len(rep.checks)} in {time.time() - t0:.1f}s")
     print(f"{total - failed}/{total} checks passed")
     return 1 if failed else 0
 
