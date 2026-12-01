@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import shutil
@@ -49,6 +50,8 @@ from agent.workspace import Workspace
 
 EXIT = {"passed": 0}
 _TASK_LINE = re.compile(r"^(TASK-[1-9][0-9]*):\s*(.*)$", re.M)
+
+log = logging.getLogger(__name__)
 
 
 class TestInfraError(Exception):
@@ -213,6 +216,7 @@ class FactoryRunner:
         self._scheduler: Scheduler | None = None
         self._executor: ParallelExecutor | None = None
         self.scope_violations = 0
+        self._stage_hooks_blocked: dict[str, str] = {}
 
     # ---- public API ----
     def start(self) -> RunHandle:
@@ -457,6 +461,17 @@ class FactoryRunner:
         start = self._stage_start.get(stage)
         if start is not None:
             self.recorder.record_stage(stage, time.monotonic() - start)
+        if self.rc.hook_runner is not None:
+            from agent.hooks.events import build_payload
+            try:
+                self.rc.hook_runner.fire(
+                    "post_factory_stage",
+                    build_payload(self.store.run_id, "post_factory_stage", stage=stage,
+                                  run_id=self.store.run_id, workspace=str(self.workspace.root),
+                                  result=status),
+                    stage=stage)
+            except Exception:  # noqa: BLE001 — post stages are fail-open
+                log.warning("post_factory_stage hook for '%s' failed open", stage, exc_info=True)
         self.bus.publish("stage_finished", stage=stage, status=status,
                          revisions=self._counter("revisions", stage), corrections=self._counter("corrections", stage))
 
@@ -476,6 +491,21 @@ class FactoryRunner:
                 self._windows[stage] = (time.monotonic(), snapshot_hashes(
                     self.workspace.root, audit_ignored, self.fs.snapshot_max_files, self.fs.snapshot_max_seconds))
         if first:
+            if self.rc.hook_runner is not None:
+                from agent.hooks.events import build_payload
+                decision = self.rc.hook_runner.fire(
+                    "pre_factory_stage",
+                    build_payload(self.store.run_id, "pre_factory_stage", stage=stage,
+                                  run_id=self.store.run_id, workspace=str(self.workspace.root)),
+                    stage=stage)
+                if not decision.allow:
+                    reason = decision.block_reason or "no reason given"
+                    self._stage_hooks_blocked[stage] = reason
+                    self.bus.publish("stage_blocked", stage=stage, reason=reason,
+                                     blocked_by_hook=True)
+                    self._stage_start.pop(stage, None)
+                    return NodeResult(
+                        False, f"stage {stage} blocked_by_hook: {reason}")
             self.bus.publish("stage_started", stage=stage)
         nid = node.id
         try:
@@ -1180,6 +1210,10 @@ class FactoryRunner:
             resumed=self.resumed, scope_violations=self.scope_violations, changes=changes,
             stages=list(self.fs.stages), token_budgets=self._budgets())
         data = summary.to_dict()
+        if self._stage_hooks_blocked:
+            data["blocked_by_hook"] = dict(self._stage_hooks_blocked)
+            for stage, reason in self._stage_hooks_blocked.items():
+                self.warnings.append(f"stage {stage} blocked_by_hook: {reason}")
         import json
         st.write_runtime("summary.json", json.dumps(data, indent=2) + "\n")
         st.write_runtime("summary.md", summary.render_md())

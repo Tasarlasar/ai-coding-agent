@@ -183,7 +183,8 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
                      gate, context, changelog, emit,
                      system_prompt=rc.skill_prompt(spec_role), cancel=rc.cancel,
                      on_event=on_event, skill_registry=rc.skill_registry,
-                     skill_index=rc.skill_index_for(spec_role))
+                     skill_index=rc.skill_index_for(spec_role),
+                     hook_runner=rc.hook_runner)
     where = ", ".join(patterns) or "(none)"
     request = (f"{task_line}\n\nGround truth (read-only):\n{slice_text}\n\nFiles you may write: {where}"
                + (f"\n\n{extra}" if extra else ""))[:MAX_REQUEST_CHARS]
