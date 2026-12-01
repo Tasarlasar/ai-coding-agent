@@ -13,7 +13,7 @@ from agent.mcp.config import (
 )
 from agent.mcp.client import MCPClient, MCPResult
 from agent.mcp.errors import MCPBackendUnavailable, MCPError, MCPToolError
-from agent.mcp.registry import MCPToolInfo
+from agent.mcp.registry import MCPRegistry, MCPToolInfo
 from agent.mcp.schema import (
     convert_input_schema,
     mcp_tool_to_agent_tool,
@@ -30,6 +30,7 @@ __all__ = [
     "MCPBackendUnavailable",
     "MCPClient",
     "MCPResult",
+    "MCPRegistry",
     "MCPToolInfo",
     "load_mcp_configs",
     "load_mcp_confirmed",

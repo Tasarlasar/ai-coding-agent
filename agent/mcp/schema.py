@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterable
 
 from agent.tools import Tool, ToolContext, ToolResult
 from agent.mcp.config import MCPServerConfig
-from agent.mcp.registry import MCPToolInfo
+from agent.mcp.toolinfo import MCPToolInfo
 
 log = logging.getLogger(__name__)
 

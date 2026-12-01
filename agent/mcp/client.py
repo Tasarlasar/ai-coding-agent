@@ -21,6 +21,7 @@ import logging
 import os
 import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +30,7 @@ from typing import Any, Mapping
 from agent import secrets as secrets_mod
 from agent.mcp.config import MCPServerConfig, resolve_env_value
 from agent.mcp.errors import MCPBackendUnavailable, MCPError
-from agent.mcp.registry import MCPToolInfo
+from agent.mcp.toolinfo import MCPToolInfo
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ class MCPClient:
         self._spawned = threading.Event()
         self._tools: list[MCPToolInfo] | None = None
         self._supervisor_error: BaseException | None = None
+        self._call_times: "deque[float]" = deque()
 
     # ---- lifecycle ---------------------------------------------------------
 
@@ -245,9 +247,23 @@ class MCPClient:
         merged = {**base, **resolved}
         return {k: v for k, v in merged.items() if not secrets_mod.secret_name(k)}
 
-    def _submit_op(self, method: str, args: dict, timeout: float) -> Any:
+    def _rate_wait(self) -> float | None:
+        """Seconds until a call is allowed again, or None (per-minute window)."""
+        limit = self.cfg.max_calls_per_minute
+        if limit <= 0:
+            return None
+        now = time.monotonic()
+        while self._call_times and now - self._call_times[0] >= 60.0:
+            self._call_times.popleft()
+        if len(self._call_times) >= limit:
+            return 60.0 - (now - self._call_times[0])
+        return None
+
+    def _submit_op(self, method: str, args: dict, timeout: float, rate: bool = False) -> Any:
         if self._loop is None or self._ops is None:
             raise MCPError(f"MCP server '{self.cfg.name}' is not connected")
+        if rate:
+            self._call_times.append(time.monotonic())
         fut: concurrent.futures.Future = concurrent.futures.Future()
         try:
             self._loop.call_soon_threadsafe(self._ops.put_nowait, (method, args, fut))
@@ -263,6 +279,12 @@ class MCPClient:
 
     def call_tool(self, name: str, arguments: dict | None = None) -> MCPResult:
         """Call a tool; reconnect-with-backoff once on a drop, else fail soft."""
+        wait = self._rate_wait()
+        if wait is not None:  # no subprocess traffic, no blocking
+            return MCPResult(
+                False,
+                f"ERROR: MCP server '{self.cfg.name}' rate limit exceeded; "
+                f"retry in {wait:.0f}s")
         if not self.connected:
             try:
                 self.connect()
@@ -275,7 +297,7 @@ class MCPClient:
             try:
                 result = self._submit_op(
                     "call_tool", {"name": name, "arguments": dict(arguments or {})},
-                    self.cfg.call_timeout_s)
+                    self.cfg.call_timeout_s, rate=True)
                 return self._extract(result)
             except Exception as exc:  # noqa: BLE001 — any bridge failure is a drop
                 last_err = exc
