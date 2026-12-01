@@ -9,7 +9,7 @@ All numbers below were measured by running the suites on 2026-11-30 (macOS, Pyth
 | end-to-end script | `.venv/bin/python scripts/e2e_check.py` | 43 of 43 | 24 s | none |
 | msh end-to-end script | `.venv/bin/python scripts/e2e_msh_check.py` | 19 of 19 | 5 s | none |
 | node tests | `IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs` | 74 passed, 0 failed | 0.3 s | Node 18+ |
-| black-box factory | `.venv/bin/python scripts/blackbox_factory.py` | 132 of 132 (124 for the 4 stacks + 8 msh) | 24 s | Node for the two node stacks |
+| black-box factory | `.venv/bin/python scripts/blackbox_factory.py` | 133 of 133 (124 for the 4 stacks + 9 msh) | 24 s | Node for the two node stacks |
 | browser check | `.venv/bin/python scripts/ui_check.py` | 180 PASS, 0 FAIL | 70 s | Playwright and Chromium under `/tmp/ui-venv` |
 
 None of these needs an API key or network access, except that `ui_check.py` installs Playwright into `/tmp/ui-venv` the first time. `ui_check.py` rewrites the PNGs in `docs/images/`, so check `git status` afterwards. The one skipped pytest test (`tests/test_ide_security.py`) needs a non-loopback network address and skips on a host without one. The node tests are also run once inside pytest (`tests/test_js_unit.py`), and pytest includes the black-box run for each stack (`tests/test_blackbox_factory.py`, 4 tests).
@@ -32,7 +32,7 @@ Run the CLI and the stub factory as a user would, in temp workspaces, including 
 ### Node tests (`tests/js/`, 74 tests)
 Pure frontend modules without a DOM: tabs and editor groups, fuzzy matching, key parsing, settings model, chat logic, review logic, explorer logic, graph layout, quick input, shell state. The helper needs `IDE_JS` pointing at `agent/ide/static/js`.
 
-### Black-box factory (`scripts/blackbox_factory.py`, 132 checks: 124 for the stacks + 8 for the msh subsystems)
+### Black-box factory (`scripts/blackbox_factory.py`, 133 checks: 124 for the stacks + 9 for the msh subsystems)
 For each of `python-cli`, `python-api`, `static-web` and `node` it runs the stub factory in a temp directory and then checks the generated project from the outside: its own tests pass (count above zero), lint, `scripts/run.sh` serving a real HTTP request where the stack has a server, the delivery artifacts, the trace matrix, parallel overlap from timestamps, an out-of-scope write being refused, an iterate run that re-runs only the affected task and bumps `0.1.0` to `0.2.0`, and a run that cannot be fixed stopping after exactly 5 debug rounds with 6 test runs. The `run_msh` pass covers the msh subsystems: hooks firing during a real passing run, a blocking `pre_factory_stage` hook failing closed and reported as `blocked_by_hook`, and the skills wiring. Use `--stack NAME` to run one stack. Node stacks are skipped with a note if Node is missing.
 
 ### Browser check (`scripts/ui_check.py`, 180 checks)

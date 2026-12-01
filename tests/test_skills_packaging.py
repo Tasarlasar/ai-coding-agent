@@ -46,6 +46,11 @@ def _build_wheel(tmp_path: Path) -> Path:
     repo = Path(__file__).resolve().parent.parent
     out = tmp_path / "dist"
     out.mkdir()
+    # the build needs setuptools in the running interpreter (a bare venv has none)
+    proc = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "setuptools"],
+                          capture_output=True, text=True, timeout=300)
+    if proc.returncode != 0:
+        pytest.fail(f"setuptools install failed:\n{proc.stdout}\n{proc.stderr}")
     proc = subprocess.run(
         [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
          "-w", str(out), str(repo)],

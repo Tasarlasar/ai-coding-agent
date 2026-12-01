@@ -218,7 +218,7 @@ docs/               design, security, user guide, testing, report and submission
 .venv/bin/python scripts/e2e_check.py                           # 43/43 checks
 .venv/bin/python scripts/e2e_msh_check.py                       # 19/19 checks (mcp + skills + hooks)
 IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs      # 74 passed (needs Node)
-.venv/bin/python scripts/blackbox_factory.py                    # 132/132 checks, four stacks + msh (about 24 s)
+.venv/bin/python scripts/blackbox_factory.py                    # 133/133 checks, four stacks + msh (about 24 s)
 .venv/bin/python scripts/ui_check.py                            # 180 PASS, 0 FAIL (about 70 s; needs Playwright)
 ```
 The first, second and fourth run offline and need no API key. The skipped test needs a non-loopback network address. CI runs pytest, e2e and the node tests on Python 3.12 and 3.14, the versions verified. Python 3.10 is the declared minimum and was only syntax-checked, and 3.11 and 3.13 were not run. `ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency), rewrites the screenshots in `docs/images/` and is an opt-in manual CI job. The numbers above were measured on 2026-12-01 on macOS with Python 3.14.8 and Node 26. See `docs/TESTING.md` for what each suite covers and what is not verified.
