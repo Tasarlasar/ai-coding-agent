@@ -13,6 +13,7 @@ from agent.hooks.events import (
     matches,
     scrub_preview,
 )
+from agent.hooks.runner import HookDecision, HookRunner, SNIPPET_CAP, writing_config
 
 __all__ = [
     "HookConfig",
@@ -24,4 +25,8 @@ __all__ = [
     "build_payload",
     "matches",
     "scrub_preview",
+    "HookDecision",
+    "HookRunner",
+    "SNIPPET_CAP",
+    "writing_config",
 ]

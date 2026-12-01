@@ -309,20 +309,22 @@ def record_mcp_confirmed(workspace: Path, name: str) -> None:
 
 def save_mcp_server(workspace: Path, name: str, entry: dict | None) -> None:
     """Set (entry) or remove (None) one mcp_servers entry in the workspace config."""
-    path = appconfig.workspace_config_path(workspace)
-    data, warns = appconfig._read_json(path)
-    if warns:
-        raise appconfig.ConfigError(f"refusing to overwrite {path}: file is corrupt; fix or delete it")
-    data = dict(data) if data else {}
-    servers = data.get("mcp_servers")
-    servers = dict(servers) if isinstance(servers, dict) else {}
-    if entry is None:
-        servers.pop(name, None)
-    else:
-        servers[name] = entry
-    if servers:
-        data["mcp_servers"] = servers
-    else:
-        data.pop("mcp_servers", None)
-    data.setdefault("version", 1)
-    appconfig._atomic_write(path, json.dumps(data, indent=2) + "\n")
+    from agent.hooks.runner import writing_config
+    with writing_config():
+        path = appconfig.workspace_config_path(workspace)
+        data, warns = appconfig._read_json(path)
+        if warns:
+            raise appconfig.ConfigError(f"refusing to overwrite {path}: file is corrupt; fix or delete it")
+        data = dict(data) if data else {}
+        servers = data.get("mcp_servers")
+        servers = dict(servers) if isinstance(servers, dict) else {}
+        if entry is None:
+            servers.pop(name, None)
+        else:
+            servers[name] = entry
+        if servers:
+            data["mcp_servers"] = servers
+        else:
+            data.pop("mcp_servers", None)
+        data.setdefault("version", 1)
+        appconfig._atomic_write(path, json.dumps(data, indent=2) + "\n")
