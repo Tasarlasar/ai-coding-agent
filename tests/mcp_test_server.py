@@ -71,7 +71,41 @@ def build_server():
         _time.sleep(seconds)
         return "done"
 
+    @server.tool()
+    def last_auth() -> str:
+        """Return the Authorization header the HTTP server last received."""
+        return LAST_AUTH["value"] or "(none)"
+
     return server
+
+
+# ---- HTTP mode: record the Authorization header of every request ----------
+
+LAST_AUTH: dict = {"value": None}
+
+
+class _HeaderRecorder:
+    """Pure-ASGI wrapper that records the Authorization header of each request."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        try:
+            if scope.get("type") == "http":
+                for name, value in scope.get("headers", []):
+                    if name.decode("latin-1").lower() == "authorization":
+                        LAST_AUTH["value"] = value.decode("latin-1")
+        except Exception:  # noqa: BLE001 — recording must never break serving
+            pass
+        await self.app(scope, receive, send)
+
+
+def serve_http(server, port: int) -> None:
+    import uvicorn
+
+    app = server.streamable_http_app()
+    uvicorn.run(_HeaderRecorder(app), host="127.0.0.1", port=port, log_level="warning")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -83,7 +117,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.mode == "stdio":
         server.run(transport="stdio")
     else:
-        server.run(transport="streamable-http", host="127.0.0.1", port=args.port)
+        serve_http(server, args.port)
 
 
 if __name__ == "__main__":

@@ -72,6 +72,7 @@ class MCPClient:
         self._tools: list[MCPToolInfo] | None = None
         self._supervisor_error: BaseException | None = None
         self._call_times: "deque[float]" = deque()
+        self._http_client: Any = None  # httpx.AsyncClient, owned by _open_transport
 
     # ---- lifecycle ---------------------------------------------------------
 
@@ -220,12 +221,34 @@ class MCPClient:
                 cwd=cwd,
                 env=child_env,
             )
-            async with stdio_client(params) as (read, write):
-                yield read, write
+            async with stdio_client(params) as streams:
+                yield streams[0], streams[1]
         else:
-            # streamable-HTTP arrives with slice msh-007 behind this same seam
-            raise MCPBackendUnavailable(
-                f"MCP server '{self.cfg.name}': http transport not wired yet")
+            # streamable-HTTP: the SDK's transport takes no headers kwarg, so
+            # resolved headers ride in on a pre-configured httpx client
+            from mcp.client.streamable_http import streamable_http_client
+            import httpx
+            headers = {}
+            for key, template in self.cfg.headers.items():
+                value = resolve_env_value(template, self.env)
+                if value is None:
+                    raise MCPError(
+                        f"MCP server '{self.cfg.name}': header '{key}' env var "
+                        f"({template}) is not set; server skipped")
+                headers[key] = value
+            self._http_client = httpx.AsyncClient(
+                headers=headers, timeout=self.cfg.connect_timeout_s)
+            try:
+                async with streamable_http_client(
+                        self.cfg.url, http_client=self._http_client) as streams:
+                    yield streams[0], streams[1]
+            finally:
+                try:
+                    await self._http_client.aclose()
+                except Exception:  # noqa: BLE001 — bounded leak, loop dies anyway
+                    log.debug("mcp: http client close failed for '%s'", self.cfg.name,
+                              exc_info=True)
+                self._http_client = None
 
     def _child_env(self) -> dict[str, str]:
         """`{**get_default_environment(), **resolved_env}` minus secret-named keys.

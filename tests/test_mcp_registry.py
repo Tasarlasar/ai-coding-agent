@@ -202,7 +202,7 @@ def test_allow_and_deny_use_raw_server_names(ws, settings, sbx):
         reg.close()
     reg2 = make_registry([make_cfg("test", env={"SANDBOX_DIR": "${SBX_DIR}"},
                                    deny=["add", "echo", "fail", "slow", "env_keys",
-                                         "read_sandbox", "bad_output"])],
+                                         "read_sandbox", "bad_output", "last_auth"])],
                          ws, settings, confirm=lambda p: "yes")
     try:
         assert reg2.all_tools() == {}
