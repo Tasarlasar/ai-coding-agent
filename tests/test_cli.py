@@ -59,7 +59,7 @@ def test_eof_returns_none():
 def test_state_round_trip(tmp_path):
     config.save_last_workspace(str(tmp_path))
     assert config.load_state()["last_workspace"] == str(tmp_path)
-def _run_main(monkeypatch, tmp_path, lines):
+def _run_main(monkeypatch, tmp_path, lines, extra=None):
     import builtins
     from agent import cli
     tasks, it = [], iter(lines)
@@ -70,7 +70,7 @@ def _run_main(monkeypatch, tmp_path, lines):
             raise EOFError from None
     monkeypatch.setattr(builtins, "input", fake_input)
     monkeypatch.setattr(cli, "_run_task", lambda session, line: tasks.append(line))
-    code = cli.main(["--workspace", str(tmp_path), "--model", "stub"])
+    code = cli.main(["--workspace", str(tmp_path), "--model", "stub", *(extra or [])])
     return code, tasks
 
 
@@ -96,3 +96,35 @@ def test_commands_still_work_with_stray_control_characters(monkeypatch, tmp_path
     code, tasks = _run_main(monkeypatch, tmp_path, ["\x1b[A/help", "/exit\x12"])
     assert code == 0 and tasks == []
     assert capsys.readouterr().out.count("Commands: /config") >= 2  # banner + /help
+
+
+def test_skills_command_and_hash_pin(monkeypatch, tmp_path, capsys):
+    code, tasks = _run_main(monkeypatch, tmp_path,
+                            ["/skills", "#write-tests", "/skills", "real task", "/exit"])
+    out = capsys.readouterr().out
+    assert code == 0 and tasks == ["real task"]
+    assert "write-tests:" in out          # the index lists builtins
+    assert "pinned skill: write-tests" in out
+    assert "pinned this session: write-tests" in out
+
+
+def test_hash_unknown_name_stays_a_task(monkeypatch, tmp_path, capsys):
+    code, tasks = _run_main(monkeypatch, tmp_path, ["#not-a-skill anywhere", "/exit"])
+    out = capsys.readouterr().out
+    assert code == 0 and tasks == ["#not-a-skill anywhere"]
+    assert "pinned skill" not in out
+
+
+def test_skill_flag_pins_and_unknown_fails(monkeypatch, tmp_path, capsys):
+    code, tasks = _run_main(monkeypatch, tmp_path, ["/skills", "/exit"],
+                            extra=["--skill", "write-tests"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "pinned this session: write-tests" in out
+    # unknown skill: hard startup error
+    import agent.cli as cli
+    import builtins
+    monkeypatch.setattr(builtins, "input", lambda prompt="": "/exit")
+    code = cli.main(["--workspace", str(tmp_path), "--model", "stub", "--skill", "nope"])
+    out = capsys.readouterr().out
+    assert code == 2 and "unknown skill 'nope'" in out

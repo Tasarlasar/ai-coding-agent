@@ -50,13 +50,17 @@ class ContextManager:
         self._warned_over_budget = False
 
     # ---- task lifecycle ----
-    def start_task(self, system_prompt: str, project_summary: str, user_request: str) -> list[dict]:
+    def start_task(self, system_prompt: str, project_summary: str, user_request: str,
+                   skill_index: str = "") -> list[dict]:
         """Brand-new history: nothing from earlier tasks except the short project summary."""
         self.last_usage = None
         self._suppress_until = None
         self._warned_over_budget = False
+        content = system_prompt
+        if skill_index:
+            content = f"{content}\n\n{skill_index}"
         return [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": content},
             {"role": "user", "content": f"Project summary:\n{project_summary}\n\nTask:\n{user_request}"},
         ]
 

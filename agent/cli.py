@@ -15,11 +15,12 @@ from agent.loop import AgentLoop
 from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.permissions import PermissionGate
 from agent.providers.litellm_provider import LiteLLMProvider
+from agent.skills import SkillRegistry
 from agent.textutil import NO_INPUT_HINT, clean_input
 from agent.tools import build_tools
 from agent.workspace import Workspace, WorkspaceError
 
-HELP = "Commands: /config, /workspace, /mcp, /help, /exit. Any other line is a task."
+HELP = "Commands: /config, /workspace, /mcp, /skills, /help, /exit. #<skill> pins a skill; any other line is a task."
 
 
 def _emit(kind: str, text: str) -> None:
@@ -94,12 +95,15 @@ class Session:
         self.session_allow: set[str] = set()
         self.honor_loosening: dict[str, bool] = {}
         self.mcp: MCPRegistry | None = None  # once per session, built in main()
+        self.skills: SkillRegistry | None = None  # once per session, built in main()
 
     def build_registries(self, settings) -> None:
         """(Re)build the once-per-session registries for the current workspace."""
         self.close_registries()
         self.mcp = MCPRegistry(load_mcp_configs(self.workspace.root), self.workspace,
                                settings, confirm=_confirm)
+        self.skills = SkillRegistry(self.workspace.root,
+                                     body_max_chars=getattr(settings, "skill_body_max_chars", 4000))
 
     def close_registries(self) -> None:
         """Tear the session registries down (workspace change, shutdown)."""
@@ -147,6 +151,17 @@ def _provider_problem(settings, api_key: str | None) -> str | None:
     return LiteLLMProvider.preflight(settings.model, api_key, settings.api_base)
 
 
+def _skill_index(session: "Session") -> str:
+    """The always-included index plus the bodies of skills pinned this session."""
+    reg = session.skills
+    if reg is None:
+        return ""
+    parts = [reg.index_snippet()]
+    for skill in reg.pinned():
+        parts.append(f"## Skill: {skill.name}\n\n{reg.body(skill)}")
+    return "\n\n".join(p for p in parts if p)
+
+
 def _run_task(session: Session, request: str) -> None:
     settings = session.load().settings
     api_key = config.resolve_api_key(os.environ)
@@ -159,7 +174,8 @@ def _run_task(session: Session, request: str) -> None:
     context = ContextManager(provider, settings, lambda msg: _emit("warning", msg))
     tools = {**build_tools(), **(session.mcp.all_tools() if session.mcp else {})}
     loop = AgentLoop(provider, tools, session.workspace, settings, gate, context,
-                    ChangeLog(session.workspace), _emit)
+                    ChangeLog(session.workspace), _emit,
+                    skill_registry=session.skills, skill_index=_skill_index(session))
     try:
         loop.run_task(request)
     except KeyboardInterrupt:
@@ -269,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", help="model name, e.g. gpt-4o")
     parser.add_argument("--max-steps", type=int, help="maximum model calls per task (default 25)")
     parser.add_argument("--api-base", help="custom API base URL (local models)")
+    parser.add_argument("--skill", action="append", default=None,
+                        help="pin a skill by exact name for the session (repeatable)")
     args = parser.parse_args(argv)
 
     workspace = _choose_workspace(args.workspace)
@@ -279,6 +297,12 @@ def main(argv: list[str] | None = None) -> int:
     loaded = session.load()
     session.print_warnings(loaded)
     session.build_registries(loaded.settings)
+    if args.skill:
+        for name in args.skill:
+            if session.skills is None or not session.skills.pin(name):
+                print(f"error: unknown skill '{name}'")
+                session.close_registries()
+                return 2
     problem = _provider_problem(loaded.settings, config.resolve_api_key(os.environ))
     if problem:
         print(f"{problem} (tasks are disabled until fixed; /config is available)")
@@ -299,6 +323,19 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if line == "/help":
                 print(HELP)
+            elif line == "/skills":
+                reg = session.skills
+                if reg is None:
+                    print("skills not loaded")
+                else:
+                    print(reg.index_snippet())
+                    pinned = ", ".join(s.name for s in reg.pinned())
+                    print(f"pinned this session: {pinned or '(none)'}")
+            elif line.startswith("#") and session.skills is not None \
+                    and session.skills.get(line[1:].strip()) is not None:
+                name = line[1:].strip()
+                session.skills.pin(name)
+                print(f"pinned skill: {name}")
             elif line == "/config":
                 try:
                     config_menu(session)

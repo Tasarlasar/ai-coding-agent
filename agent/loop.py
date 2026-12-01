@@ -33,13 +33,21 @@ class AgentLoop:
                  changelog: ChangeLog, emit: Callable[[str, str], None], *,
                  system_prompt: str | None = None,
                  cancel: threading.Event | None = None,
-                 on_event: Callable[[str, dict], None] | None = None):
+                 on_event: Callable[[str, dict], None] | None = None,
+                 skill_registry=None, skill_index: str = ""):
         self.provider = provider
         self.tools = tools
         self.workspace = workspace
         self.system_prompt = system_prompt
         self.cancel = cancel
         self.on_event = on_event
+        self.skill_registry = skill_registry
+        self.skill_index = skill_index
+        if skill_registry is not None and "use_skill" not in tools:
+            from agent.skills.tool import use_skill_tool
+            tools = dict(tools)
+            tools["use_skill"] = use_skill_tool(skill_registry)
+            self.tools = tools
         self.ctx = ToolContext(workspace, settings, cancel=cancel)
         self.max_steps = settings.max_steps
         self.gate = gate
@@ -69,7 +77,8 @@ class AgentLoop:
         """Run one task to completion, a limit or an error, and return a TaskResult."""
         summary = self.changelog.project_summary()  # before begin_task, so it excludes this task
         self.changelog.begin_task(request)
-        messages = self.context.start_task(self.system_prompt or SYSTEM_PROMPT, summary, request)
+        messages = self.context.start_task(self.system_prompt or SYSTEM_PROMPT, summary, request,
+                                           skill_index=self.skill_index)
         outcome, final_text, steps = "step_limit", None, 0
         pending: list = []
         try:
