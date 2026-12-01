@@ -47,7 +47,11 @@ class AgentLoop:
         self.changelog = changelog
         self._log_warned = False
         self.emit = emit
-        self.schemas = [t.schema for t in tools.values()]
+
+    @property
+    def schemas(self) -> list[dict]:
+        """Derived from `self.tools` so a live tools-dict mutation is always reflected."""
+        return [t.schema for t in self.tools.values()]
 
     def _notify(self, kind: str, data: dict) -> None:
         """Call on_event if set; a failing callback never affects the task."""
@@ -151,7 +155,8 @@ class AgentLoop:
                 return self.workspace.rel(self.workspace.resolve(path))
             except WorkspaceError:
                 return path
-        return str(args.get("command", ""))[:60]
+        first = next((v for v in args.values() if isinstance(v, str)), "")
+        return str(first)[:60] or str(args.get("command", ""))[:60]
 
     def _execute(self, call) -> ToolResult:
         tool = self.tools.get(call.name)

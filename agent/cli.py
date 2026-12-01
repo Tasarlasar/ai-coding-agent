@@ -12,13 +12,14 @@ from agent.changelog import ChangeLog
 from agent.config import CATEGORIES, MODES, UNSET, ConfigError, LoadedSettings
 from agent.context import ContextManager
 from agent.loop import AgentLoop
+from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.permissions import PermissionGate
 from agent.providers.litellm_provider import LiteLLMProvider
 from agent.textutil import NO_INPUT_HINT, clean_input
 from agent.tools import build_tools
 from agent.workspace import Workspace, WorkspaceError
 
-HELP = "Commands: /config, /workspace, /help, /exit. Any other line is a task."
+HELP = "Commands: /config, /workspace, /mcp, /help, /exit. Any other line is a task."
 
 
 def _emit(kind: str, text: str) -> None:
@@ -92,6 +93,19 @@ class Session:
         self.workspace = workspace
         self.session_allow: set[str] = set()
         self.honor_loosening: dict[str, bool] = {}
+        self.mcp: MCPRegistry | None = None  # once per session, built in main()
+
+    def build_registries(self, settings) -> None:
+        """(Re)build the once-per-session registries for the current workspace."""
+        self.close_registries()
+        self.mcp = MCPRegistry(load_mcp_configs(self.workspace.root), self.workspace,
+                               settings, confirm=_confirm)
+
+    def close_registries(self) -> None:
+        """Tear the session registries down (workspace change, shutdown)."""
+        if self.mcp is not None:
+            self.mcp.close()
+            self.mcp = None
 
     def overrides(self) -> dict:
         """Return the command line flags that override saved settings."""
@@ -124,6 +138,7 @@ class Session:
         """Switch to another workspace and reset the session-wide 'always' grants."""
         self.workspace = workspace
         self.session_allow = set()
+        self.build_registries(self.load().settings)
 
 
 def _provider_problem(settings, api_key: str | None) -> str | None:
@@ -142,7 +157,8 @@ def _run_task(session: Session, request: str) -> None:
     provider = LiteLLMProvider(settings.model, api_key, settings.api_base)
     gate = PermissionGate(settings, _confirm, session.session_allow, session.workspace)
     context = ContextManager(provider, settings, lambda msg: _emit("warning", msg))
-    loop = AgentLoop(provider, build_tools(), session.workspace, settings, gate, context,
+    tools = {**build_tools(), **(session.mcp.all_tools() if session.mcp else {})}
+    loop = AgentLoop(provider, tools, session.workspace, settings, gate, context,
                     ChangeLog(session.workspace), _emit)
     try:
         loop.run_task(request)
@@ -200,6 +216,23 @@ def config_menu(session: Session) -> None:
             return
 
 
+def mcp_status_lines(reg: MCPRegistry | None) -> list[str]:
+    """Human-readable /mcp report: one line per configured server."""
+    if reg is None:
+        return ["no MCP servers (registry not built)"]
+    rows = reg.status()
+    if not rows:
+        return ["no MCP servers configured"]
+    out = []
+    for row in rows:
+        line = (f"{row['name']:<20} {row['transport']:<8} {row['state']:<15} "
+                f"tools: {row['tool_count']}")
+        if row.get("last_error"):
+            line += f"  last error: {row['last_error']}"
+        out.append(line)
+    return out
+
+
 def _edit_permission(loaded: LoadedSettings, cat: str, ws) -> None:
     current = loaded.settings.permissions[cat]
     mode = _ask(f"{cat} mode (allow/ask/deny/unset) [{current}]: ")
@@ -245,39 +278,45 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Workspace: {workspace.root}")
     loaded = session.load()
     session.print_warnings(loaded)
+    session.build_registries(loaded.settings)
     problem = _provider_problem(loaded.settings, config.resolve_api_key(os.environ))
     if problem:
         print(f"{problem} (tasks are disabled until fixed; /config is available)")
     print(HELP)
-    while True:
-        try:
-            raw = input("> ")
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return 0
-        line = clean_input(raw).strip()
-        if not line:
-            if raw.strip():
-                print(NO_INPUT_HINT)
-            continue
-        if line == "/exit":
-            return 0
-        if line == "/help":
-            print(HELP)
-        elif line == "/config":
+    try:
+        while True:
             try:
-                config_menu(session)
-            except KeyboardInterrupt:
+                raw = input("> ")
+            except (EOFError, KeyboardInterrupt):
                 print()
-        elif line == "/workspace":
-            new = _choose_workspace(None)
-            if new is None:
-                return 1
-            session.change_workspace(new)
-            print(f"Workspace: {new.root}")
-            session.print_warnings(session.load())
-        else:
-            _run_task(session, line)
+                return 0
+            line = clean_input(raw).strip()
+            if not line:
+                if raw.strip():
+                    print(NO_INPUT_HINT)
+                continue
+            if line == "/exit":
+                return 0
+            if line == "/help":
+                print(HELP)
+            elif line == "/config":
+                try:
+                    config_menu(session)
+                except KeyboardInterrupt:
+                    print()
+            elif line == "/mcp":
+                print("\n".join(mcp_status_lines(session.mcp)))
+            elif line == "/workspace":
+                new = _choose_workspace(None)
+                if new is None:
+                    return 1
+                session.change_workspace(new)
+                print(f"Workspace: {new.root}")
+                session.print_warnings(session.load())
+            else:
+                _run_task(session, line)
+    finally:
+        session.close_registries()
 
 
 if __name__ == "__main__":
