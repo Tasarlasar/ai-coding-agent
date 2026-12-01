@@ -75,10 +75,12 @@ class _writing_config_marker:
 class HookRunner:
     """Runs the configured hooks for one workspace and session."""
 
-    def __init__(self, hooks: Iterable[HookConfig], workspace, session_id: str) -> None:
+    def __init__(self, hooks: Iterable[HookConfig], workspace, session_id: str,
+                 on_invoked=None) -> None:
         self.hooks = list(hooks)
         self.workspace = Path(getattr(workspace, "root", workspace))
         self.session_id = session_id
+        self._on_invoked = on_invoked  # optional per-hook observability callback
         self._depth = threading.local()
         self._pending: list[str] = []
         self._lock = threading.Lock()
@@ -160,13 +162,23 @@ class HookRunner:
         for hook in self._matching(event, tool_name, stage):
             if budget_deadline is not None and time.monotonic() > budget_deadline:
                 log.warning("%s hook '%s' skipped: hook budget exhausted", event, hook.id)
+                self._note_invoked(hook, event, tool_name or stage, "skipped", 0.0)
                 continue  # budget trade: skipped pre hook is treated as allow
+            started = time.monotonic()
             try:
                 if hook.action == "prompt":
                     self._prompt_action(hook, payload, decision)
+                    self._note_invoked(hook, event, tool_name or stage, "snippet",
+                                       time.monotonic() - started)
                     continue
                 code, out, err = self._run_shell(hook, payload)
                 log.debug("hook '%s' (%s) exit %s", hook.id, event, code)
+                if is_pre and code == 2:
+                    outcome_word = "block"
+                else:
+                    outcome_word = "allow" if code == 0 else "error"
+                self._note_invoked(hook, event, tool_name or stage, outcome_word,
+                                   time.monotonic() - started)
                 if is_pre:
                     if code == 0:
                         ask = _asks(out)
@@ -194,12 +206,30 @@ class HookRunner:
                     if code == 0 and text:
                         self._queue_snippet(text, decision)
             except Exception as exc:  # noqa: BLE001 — a hook must never crash the caller
+                self._note_invoked(hook, event, tool_name or stage, "error",
+                                   time.monotonic() - started)
                 if is_pre:
                     decision.allow = False
                     decision.block_reason = f"pre hook '{hook.id}' raised {exc!r}"
                     break
                 log.warning("hook '%s' (%s) failed open: %s", hook.id, event, exc)
         return decision
+
+    def _note_invoked(self, hook: HookConfig, event: str, target: str,
+                      outcome: str, duration_s: float) -> None:
+        """Per-hook observability (used by the IDE's hook_invoked events)."""
+        if self._on_invoked is None:
+            return
+        try:
+            self._on_invoked({
+                "event": event,
+                "hook_id": hook.id,
+                "target": target,
+                "decision": outcome,  # allow | block | error | snippet | skipped
+                "duration_ms": round(duration_s * 1000, 1),
+            })
+        except Exception:  # noqa: BLE001 — observability must never break a hook
+            log.debug("hook observer failed", exc_info=True)
 
     def _prompt_action(self, hook: HookConfig, payload: Mapping,
                        decision: HookDecision) -> None:

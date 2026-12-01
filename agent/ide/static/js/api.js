@@ -77,4 +77,5 @@ export const api = {
   skillGet: (name) => request('GET', `/api/skills/${encodeURIComponent(name)}`),
   skillPin: (name) => request('POST', `/api/skills/${encodeURIComponent(name)}/pin`),
   skillUnpin: (name) => request('DELETE', `/api/skills/${encodeURIComponent(name)}/pin`),
+  hooks: () => request('GET', '/api/hooks'),
 };

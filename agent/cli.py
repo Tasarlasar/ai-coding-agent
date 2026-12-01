@@ -5,6 +5,7 @@ import argparse
 import getpass
 import os
 import sys
+import uuid
 from typing import Callable
 
 from agent import config
@@ -16,6 +17,8 @@ from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.permissions import PermissionGate
 from agent.providers.litellm_provider import LiteLLMProvider
 from agent.skills import SkillRegistry
+from agent.hooks import HookRunner, load_hooks
+from agent.hooks.events import build_payload
 from agent.textutil import NO_INPUT_HINT, clean_input
 from agent.tools import build_tools
 from agent.workspace import Workspace, WorkspaceError
@@ -96,6 +99,8 @@ class Session:
         self.honor_loosening: dict[str, bool] = {}
         self.mcp: MCPRegistry | None = None  # once per session, built in main()
         self.skills: SkillRegistry | None = None  # once per session, built in main()
+        self.hooks: HookRunner | None = None  # once per session, built in main()
+        self.session_id = uuid.uuid4().hex[:12]
 
     def build_registries(self, settings) -> None:
         """(Re)build the once-per-session registries for the current workspace."""
@@ -104,12 +109,19 @@ class Session:
                                settings, confirm=_confirm)
         self.skills = SkillRegistry(self.workspace.root,
                                      body_max_chars=getattr(settings, "skill_body_max_chars", 4000))
+        self.hooks = HookRunner(load_hooks(self.workspace.root), self.workspace,
+                                self.session_id)
+        self.hooks.fire("session_start", build_payload(
+            self.session_id, "session_start", workspace=str(self.workspace.root)))
 
     def close_registries(self) -> None:
         """Tear the session registries down (workspace change, shutdown)."""
         if self.mcp is not None:
             self.mcp.close()
             self.mcp = None
+        if self.hooks is not None:
+            self.hooks.close()
+            self.hooks = None
 
     def overrides(self) -> dict:
         """Return the command line flags that override saved settings."""
@@ -175,7 +187,8 @@ def _run_task(session: Session, request: str) -> None:
     tools = {**build_tools(), **(session.mcp.all_tools() if session.mcp else {})}
     loop = AgentLoop(provider, tools, session.workspace, settings, gate, context,
                     ChangeLog(session.workspace), _emit,
-                    skill_registry=session.skills, skill_index=_skill_index(session))
+                    skill_registry=session.skills, skill_index=_skill_index(session),
+                    hook_runner=session.hooks)
     try:
         loop.run_task(request)
     except KeyboardInterrupt:

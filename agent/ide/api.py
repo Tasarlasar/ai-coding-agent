@@ -22,6 +22,7 @@ from agent.ide.watcher import Watcher
 from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.mcp.config import record_mcp_confirmed, set_mcp_enabled
 from agent.skills import SkillRegistry
+from agent.hooks import HookRunner, load_hooks
 
 if TYPE_CHECKING:  # pragma: no cover
     from agent.ide.app import IdeServer
@@ -63,6 +64,10 @@ class Services:
                                          self.settings.effective().settings,
                                          "skill_body_max_chars", 4000))
         self.skill_pins: set[str] = set()
+        import uuid as _uuid
+        self.hooks = HookRunner(
+            load_hooks(cfg.workspace.root), cfg.workspace, _uuid.uuid4().hex[:12],
+            on_invoked=lambda info: self.hub.publish_ide("hook_invoked", **info))
         self.chat = ChatSession(self)
         self.factory = FactoryService(self)
         self.files.on_user_change = self.factory.note_user_change
@@ -416,6 +421,14 @@ def register(app: web.Application, server: "IdeServer") -> None:
         return web.json_response({"name": name, "pinned": False,
                                   "skills": svc.skill_payloads()})
 
+    # ---- Hooks routes ----
+
+    async def hooks_list(request: web.Request) -> web.Response:
+        return web.json_response({"hooks": [{
+            "id": h.id, "event": h.event, "match": h.match, "action": h.action,
+            "priority": h.priority, "enabled": h.enabled, "source": h.source,
+        } for h in svc.hooks.hooks]})
+
     app.router.add_get("/", index)
     app.router.add_get("/api/git/status", git_status)
     app.router.add_get("/api/git/branch", git_branch)
@@ -433,6 +446,7 @@ def register(app: web.Application, server: "IdeServer") -> None:
     app.router.add_get("/api/skills/{name}", skill_get)
     app.router.add_post("/api/skills/{name}/pin", skill_pin)
     app.router.add_delete("/api/skills/{name}/pin", skill_unpin)
+    app.router.add_get("/api/hooks", hooks_list)
     app.router.add_get("/api/search", search_get)
     app.router.add_get("/api/files/list", files_list)
     app.router.add_get("/ws", svc.hub.handler)

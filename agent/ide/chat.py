@@ -162,7 +162,8 @@ class ChatSession:
                                  ChangeLog(workspace), emit, cancel=self.cancel, on_event=on_event,
                                  skill_registry=getattr(self.svc, "skills", None),
                                  skill_index=(self.svc.skill_index()
-                                              if getattr(self.svc, "skills", None) else ""))
+                                              if getattr(self.svc, "skills", None) else ""),
+                                 hook_runner=getattr(self.svc, "hooks", None))
                 result = loop.run_task(text)
                 bus.publish("done", outcome=result.outcome, steps=result.steps, final_text=result.final_text)
             except Exception:  # noqa: BLE001

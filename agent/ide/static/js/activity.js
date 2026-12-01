@@ -7,6 +7,16 @@ const ROLES = ['Analyst', 'Architect', 'Developer', 'Tester', 'Debugger', 'Write
 let role = '';
 let run = '';
 
+// Live hook invocations (allow/block/error badges), newest last, capped.
+const hookLog = [];
+export function onHookInvoked(d) {
+  hookLog.push({ ...d, ts: new Date().toISOString().slice(11, 19) });
+  if (hookLog.length > 100) hookLog.shift();
+  if (store.get().view === 'activity') render();
+}
+
+const HOOK_BADGE = { allow: 'ok', block: 'err', error: 'err', snippet: 'info', skipped: 'warn' };
+
 async function render() {
   const view = $('#view');
   if (store.get().view !== 'activity') return;
@@ -29,6 +39,21 @@ async function render() {
   if (!res.runs.length) view.append(h('div', { class: 'muted', text: 'No factory runs yet.' }));
   else view.append(h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['run', 'outcome', 'time (s)', 'debug rounds'].map((t) => h('th', { text: t })))),
     h('tbody', {}, res.runs.map((r) => h('tr', {}, h('td', { text: r.run_id }), h('td', { text: r.state }), h('td', { text: r.wall_seconds ?? '' }), h('td', { text: r.debug_rounds ?? '' }))))));
+  renderHooks(view);
+}
+
+function renderHooks(view) {
+  view.append(h('h3', { text: 'Hooks' }));
+  api.hooks().then((r) => {
+    if (!r.hooks.length) { view.append(h('div', { class: 'muted', text: 'No hooks configured (.agent/hooks.json).' })); return; }
+    view.append(h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['id', 'event', 'match', 'action', 'source', 'priority'].map((t) => h('th', { text: t })))),
+      h('tbody', {}, r.hooks.map((hk) => h('tr', { 'data-testid': 'hook-row' }, h('td', { text: hk.id }), h('td', { text: hk.event }), h('td', { text: hk.match || '(all)' }), h('td', { text: hk.action }), h('td', { text: hk.source }), h('td', { text: String(hk.priority) }))))));
+  }).catch(() => {});
+  view.append(h('h4', { text: 'Recent invocations' }));
+  if (!hookLog.length) view.append(h('div', { class: 'muted', text: 'No hook has fired this session.' }));
+  else view.append(h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['time', 'event', 'hook', 'target', 'decision', 'ms'].map((t) => h('th', { text: t })))),
+    h('tbody', {}, hookLog.slice(-30).reverse().map((d) => h('tr', { 'data-testid': 'hook-invoked' }, h('td', { text: d.ts }), h('td', { text: d.event }), h('td', { text: d.hook_id }), h('td', { text: d.target || '' }),
+      h('td', {}, h('span', { class: `mcp-state ${HOOK_BADGE[d.decision] || 'muted'}`, text: d.decision })), h('td', { text: String(d.duration_ms ?? '') }))))));
 }
 
 export function showActivity() { render(); }

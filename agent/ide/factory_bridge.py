@@ -104,6 +104,7 @@ class FactoryService:
                 change_request=change_request,
                 mcp_registry=getattr(self.svc, "mcp", None),
                 skill_registry=getattr(self.svc, "skills", None),
+                hook_runner=getattr(self.svc, "hooks", None),
                 tool_wrapper=lambda tools, role, node_id, run_id: self.svc.changes.wrap_tools(
                     tools, role, node_id, review_mode, run_id))
         except BaseException:

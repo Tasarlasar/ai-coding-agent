@@ -1,5 +1,5 @@
 // Entry point: wires the panels, the socket and the shortcuts together.
-import { showActivity } from './activity.js';
+import { onHookInvoked, showActivity } from './activity.js';
 import { api } from './api.js';
 import { focusChat, focusModel, mountChat, newChat, onChangeRecorded, onChatEvent, refreshModels, restoreChat, stopChat } from './chat.js';
 import { disposeDiffView, refreshChanges, renderChanges } from './diff.js';
@@ -96,6 +96,7 @@ function onIdeEvent(ev) {
   else if (ev.type === 'permission_request') { onPermissionRequest(d); store.set({ agent: 'waiting' }); }
   else if (ev.type === 'permission_resolved') { onPermissionResolved(d); store.set({ agent: chatRunning ? 'thinking' : 'idle' }); }
   else if (ev.type === 'mcp_status_changed') onMcpStatus(d);
+  else if (ev.type === 'hook_invoked') onHookInvoked(d);
 }
 
 function onEvent(ev) {
