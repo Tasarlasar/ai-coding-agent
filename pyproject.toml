@@ -26,10 +26,20 @@ dev = ["pytest"]
 [project.scripts]
 agent = "agent.cli:main"
 [tool.setuptools]
-packages = ["agent", "agent.mcp", "agent.skills", "agent.skills_builtin", "agent.hooks", "agent.providers", "agent.factory", "agent.ide"]
+packages = ["agent", "agent.mcp", "agent.skills", "agent.skills_builtin",
+            "agent.skills_builtin.write-tests", "agent.skills_builtin.git-commit-hygiene",
+            "agent.skills_builtin.code-review", "agent.skills_builtin.debug-loop-discipline",
+            "agent.skills_builtin.docs-update",
+            "agent.hooks", "agent.providers", "agent.factory", "agent.ide"]
 
 [tool.setuptools.package-data]
 "agent.ide" = ["static/*.html", "static/css/**/*", "static/js/**/*", "static/vendor/**/*"]
+"agent.skills_builtin" = ["**/SKILL.md"]
+"agent.skills_builtin.write-tests" = ["SKILL.md"]
+"agent.skills_builtin.git-commit-hygiene" = ["SKILL.md"]
+"agent.skills_builtin.code-review" = ["SKILL.md"]
+"agent.skills_builtin.debug-loop-discipline" = ["SKILL.md"]
+"agent.skills_builtin.docs-update" = ["SKILL.md"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["blackbox: offline black-box factory run per stack (about 6 s each)"]

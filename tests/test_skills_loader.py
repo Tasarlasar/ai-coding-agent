@@ -34,9 +34,8 @@ def global_dir(tmp_path, monkeypatch):
 
 def test_loads_workspace_skills(ws):
     write_skill(ws / ".agent" / "skills", "demo")
-    skills = load_skills(ws)
-    assert [s.name for s in skills] == ["demo"]
-    s = skills[0]
+    skills = {s.name: s for s in load_skills(ws)}
+    s = skills["demo"]
     assert isinstance(s, Skill)
     assert s.source == "workspace" and s.description == "A test skill."
     assert s.when_to_use == "When testing." and s.body == "Do the thing carefully.\n"
@@ -45,9 +44,8 @@ def test_loads_workspace_skills(ws):
 
 def test_loads_global_skills_via_global_dir(ws, global_dir):
     write_skill(global_dir / "skills", "glob-skill")
-    skills = load_skills(ws)
-    assert [s.name for s in skills] == ["glob-skill"]
-    assert skills[0].source == "global"
+    skills = {s.name: s for s in load_skills(ws)}
+    assert skills["glob-skill"].source == "global"
 
 
 def test_workspace_overrides_global_same_name(ws, global_dir):
@@ -79,7 +77,7 @@ def test_bad_front_matter_skipped(ws):
     (d / "also-bad").mkdir()
     (d / "also-bad" / "SKILL.md").write_text("---\nname: also-bad\n---\nmissing fields\n")
     write_skill(ws / ".agent" / "skills", "good")
-    names = [s.name for s in load_skills(ws)]
+    names = [s.name for s in load_skills(ws) if not s.source == "builtin"]
     assert names == ["good"]
 
 
@@ -87,13 +85,14 @@ def test_invalid_name_rejected(ws):
     write_skill(ws / ".agent" / "skills", "Bad Name")
     write_skill(ws / ".agent" / "skills", "x" * 60)
     write_skill(ws / ".agent" / "skills", "ok-one")
-    assert [s.name for s in load_skills(ws)] == ["ok-one"]
+    mine = [s.name for s in load_skills(ws) if not s.source == "builtin"]
+    assert mine == ["ok-one"]
 
 
 def test_description_truncated_to_500(ws):
     write_skill(ws / ".agent" / "skills", "long", description="d" * 600)
-    s = load_skills(ws)[0]
-    assert len(s.description) == 500
+    skills = {s.name: s for s in load_skills(ws)}
+    assert len(skills["long"].description) == 500
 
 
 def test_registry_get_exact_match_only(ws):
