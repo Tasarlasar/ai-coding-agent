@@ -1,4 +1,3 @@
-"""Permission modes and the gate every tool call passes through."""
 from __future__ import annotations
 
 from typing import Callable
@@ -27,11 +26,28 @@ class PermissionGate:
         self.session_allow = session_allow
         self.workspace = workspace
         self.scope = scope
+        # Out-of-band record of the last decision (design: valid only
+        # immediately after a check() call; None = no decision was made).
+        self.last_decision: dict | None = None
 
-    def check(self, tool: Tool, args: dict) -> tuple[bool, str]:
-        """Return (allowed, error message) for a tool call."""
+    def _record(self, decision: str, tool: Tool, key: str) -> None:
+        self.last_decision = {
+            "decision": decision,
+            "tool": tool.name,
+            "key": key,
+            "server": getattr(tool, "server", None),
+        }
+
+    def check(self, tool: Tool, args: dict, force_ask: bool = False) -> tuple[bool, str]:
+        """Return (allowed, error message) for a tool call.
+
+        `force_ask=True` bypasses both the allow-mode and session-allow
+        short-circuits and forces the human prompt.
+        """
+        self.last_decision = None
         shown = ""
         verb = tool.name
+        key = tool.category
         if tool.name in _PATH_TOOLS:
             raw = args.get("path", ".")
             try:
@@ -46,12 +62,20 @@ class PermissionGate:
                 err = self.scope(tool, shown, args)
                 if err:
                     return False, err
+        elif tool.category == "mcp":
+            server = getattr(tool, "server", None) or "?"
+            first = next((v for v in args.values() if isinstance(v, str)), "")
+            shown = f"{server}: {first}"[:200]
+            verb = f"mcp {tool.name}"
+            key = f"mcp:{getattr(tool, 'server', '')}"
         else:
             shown = str(args.get("command", ""))[:200]
         mode = resolve_mode(tool.category, self.settings)
         if mode == "deny":
+            self._record("denied_by_settings", tool, tool.category)
             return False, f"ERROR: {tool.name} is denied by permission settings"
-        if mode == "allow" or tool.category in self.session_allow:
+        if not force_ask and (mode == "allow" or key in self.session_allow):
+            self._record("allow", tool, key)
             return True, ""
         reason = args.get("reason")
         prompt = f"{verb}: {shown}" + (f"  ({reason[:200]})" if isinstance(reason, str) and reason else "")
@@ -60,8 +84,11 @@ class PermissionGate:
         except EOFError:
             answer = "no"
         if answer == "always":
-            self.session_allow.add(tool.category)
+            self.session_allow.add(key)
+            self._record("always", tool, key)
             return True, ""
         if answer == "yes":
+            self._record("allow", tool, key)
             return True, ""
+        self._record("deny", tool, key)
         return False, f"ERROR: user declined {tool.name}"
