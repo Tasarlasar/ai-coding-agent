@@ -11,6 +11,7 @@ from agent.mcp.config import (
     resolve_env_value,
     save_mcp_server,
 )
+from agent.mcp.client import MCPClient, MCPResult
 from agent.mcp.errors import MCPBackendUnavailable, MCPError, MCPToolError
 from agent.mcp.registry import MCPToolInfo
 from agent.mcp.schema import (
@@ -27,6 +28,8 @@ __all__ = [
     "MCPError",
     "MCPToolError",
     "MCPBackendUnavailable",
+    "MCPClient",
+    "MCPResult",
     "MCPToolInfo",
     "load_mcp_configs",
     "load_mcp_confirmed",

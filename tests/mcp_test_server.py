@@ -59,6 +59,18 @@ def build_server():
         """Return the sorted child-process environment variable names, one per line."""
         return "\n".join(sorted(os.environ))
 
+    @server.tool()
+    def fail() -> str:
+        """Always raise, so the client sees an is_error result."""
+        raise ValueError("deliberate failure for tests")
+
+    @server.tool()
+    def slow(seconds: float) -> str:
+        """Sleep for `seconds`, then return 'done' (timeout tests)."""
+        import time as _time
+        _time.sleep(seconds)
+        return "done"
+
     return server
 
 
