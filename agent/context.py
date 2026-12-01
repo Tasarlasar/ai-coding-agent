@@ -31,6 +31,10 @@ def estimate_tokens(messages: list[dict]) -> int:
     return sum(len(json.dumps(m, default=str)) for m in messages) // 4
 
 
+#: Shared cap for hook prompt snippets (HookRunner and inject_snippet use it).
+SNIPPET_CAP = 2000
+
+
 def _tool_names(messages: list[dict]) -> dict[str, str]:
     names = {}
     for m in messages:
@@ -71,6 +75,16 @@ class ContextManager:
         limit = self.settings.output_limit_chars * 2 + 200
         messages.append({"role": "tool", "tool_call_id": tool_call_id,
                          "content": truncate_output(content, limit)})
+
+    def inject_snippet(self, messages: list[dict], content: str, cap: int = SNIPPET_CAP) -> None:
+        """Append a hook prompt snippet as a user message, capped, never raising."""
+        try:
+            text = content[:cap]
+            if len(content) > cap:
+                text += f"\n[snippet truncated at {cap} chars]"
+            messages.append({"role": "user", "content": f"[hook] {text}"})
+        except Exception:  # noqa: BLE001 — never breaks a task
+            pass
 
     def note_usage(self, total_tokens: int | None) -> None:
         """Record the token total the provider reported for the last call."""

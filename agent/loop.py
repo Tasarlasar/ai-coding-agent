@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import uuid
 from dataclasses import dataclass
 from typing import Callable
 
@@ -34,7 +35,8 @@ class AgentLoop:
                  system_prompt: str | None = None,
                  cancel: threading.Event | None = None,
                  on_event: Callable[[str, dict], None] | None = None,
-                 skill_registry=None, skill_index: str = ""):
+                 skill_registry=None, skill_index: str = "",
+                 hook_runner=None):
         self.provider = provider
         self.tools = tools
         self.workspace = workspace
@@ -43,6 +45,8 @@ class AgentLoop:
         self.on_event = on_event
         self.skill_registry = skill_registry
         self.skill_index = skill_index
+        self.hook_runner = hook_runner
+        self.session_id = uuid.uuid4().hex[:12]
         if skill_registry is not None and "use_skill" not in tools:
             from agent.skills.tool import use_skill_tool
             tools = dict(tools)
@@ -79,6 +83,9 @@ class AgentLoop:
         self.changelog.begin_task(request)
         messages = self.context.start_task(self.system_prompt or SYSTEM_PROMPT, summary, request,
                                            skill_index=self.skill_index)
+        if self.hook_runner is not None:
+            self.hook_runner.fire("task_start",
+                                  self._hook_payload("task_start", result=request[:200]))
         outcome, final_text, steps = "step_limit", None, 0
         pending: list = []
         try:
@@ -96,6 +103,9 @@ class AgentLoop:
                 except ProviderError as exc:
                     self.emit("error", str(exc))
                     self._notify("error", {"message": str(exc)})
+                    if self.hook_runner is not None:
+                        self.hook_runner.fire("on_error",
+                                               self._hook_payload("on_error", error=str(exc)))
                     outcome = "provider_error"
                     break
                 self.context.note_usage(resp.usage_total_tokens)
@@ -123,6 +133,9 @@ class AgentLoop:
                         preview = secrets.scrub(result.content[:4000], secrets.secret_values(os.environ))
                         self._notify("result", {"id": call.id, "ok": result.ok, "preview": preview})
                     self.context.add_tool_result(messages, call.id, result.content)
+                    if self.hook_runner is not None:
+                        for snippet in self.hook_runner.pending_snippets():
+                            self.context.inject_snippet(messages, snippet)
                 if outcome == "cancelled":
                     break
             else:
@@ -133,8 +146,14 @@ class AgentLoop:
             outcome = "interrupted"
         except Exception:  # noqa: BLE001
             self.emit("error", "internal error")
+            if self.hook_runner is not None:
+                self.hook_runner.fire("on_error",
+                                       self._hook_payload("on_error", error="internal error"))
             outcome = "internal_error"
         finally:
+            if self.hook_runner is not None:
+                self.hook_runner.fire(
+                    "task_end", self._hook_payload("task_end", result=(final_text or "")[:200]))
             for line in self.changelog.end_task(final_text, outcome):
                 self.emit("info", line)
             self._warn_log_error()
@@ -167,6 +186,10 @@ class AgentLoop:
         first = next((v for v in args.values() if isinstance(v, str)), "")
         return str(first)[:60] or str(args.get("command", ""))[:60]
 
+    def _hook_payload(self, event: str, **kw) -> dict:
+        from agent.hooks.events import build_payload
+        return build_payload(self.session_id, event, workspace=str(self.workspace.root), **kw)
+
     def _execute(self, call) -> ToolResult:
         tool = self.tools.get(call.name)
         if tool is None:
@@ -179,13 +202,37 @@ class AgentLoop:
         target = self._display_target(call.arguments)
         self.emit("tool", f"-> {call.name} {target}".rstrip())
         self._notify("tool", {"id": call.id, "name": call.name, "target": target})
-        allowed, message = self.gate.check(tool, call.arguments)
+        force_ask = False
+        if self.hook_runner is not None:
+            decision = self.hook_runner.fire(
+                "pre_tool_use", self._hook_payload("pre_tool_use", tool=call.name,
+                                                   args=call.arguments),
+                tool_name=call.name)
+            if not decision.allow:
+                return ToolResult(False, f"ERROR: {decision.block_reason}")
+            force_ask = decision.force_ask
+        allowed, message = self.gate.check(tool, call.arguments, force_ask=force_ask)
+        if self.hook_runner is not None:
+            record = getattr(self.gate, "last_decision", None)
+            if record is not None:  # None = no decision was made (no event)
+                self.hook_runner.fire(
+                    "on_permission_decision",
+                    self._hook_payload("on_permission_decision", tool=call.name,
+                                       decision=record.get("decision"),
+                                       key=record.get("key", ""),
+                                       server=record.get("server")),
+                    tool_name="")
         if not allowed:
             return ToolResult(False, message)
         try:
             result = tool.run(call.arguments, self.ctx)
         except Exception as exc:  # noqa: BLE001
             return ToolResult(False, f"ERROR: {type(exc).__name__}: {exc}")
+        if self.hook_runner is not None:
+            self.hook_runner.fire(
+                "post_tool_use",
+                self._hook_payload("post_tool_use", tool=call.name, result=result.content),
+                tool_name=call.name)
         self._log(tool, call.arguments, result)
         return result
 

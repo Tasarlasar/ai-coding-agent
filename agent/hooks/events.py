@@ -50,6 +50,7 @@ def build_payload(session_id: str, event: str, *, tool: str = "", stage: str = "
                   args: Mapping | None = None, result: str | None = None,
                   workspace: str = "", run_id: str = "",
                   decision: str | None = None, key: str = "",
+                  server: str | None = None,
                   error: str | None = None, extra: Mapping | None = None) -> dict:
     """The JSON payload delivered to shell hooks on stdin (and to prompt context)."""
     payload: dict[str, Any] = {
@@ -71,6 +72,8 @@ def build_payload(session_id: str, event: str, *, tool: str = "", stage: str = "
         payload["decision"] = decision
     if key:
         payload["key"] = key
+    if server is not None:
+        payload["server"] = server
     if error is not None:
         payload["error"] = scrub_preview(error)
     if extra:

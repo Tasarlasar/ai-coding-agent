@@ -40,7 +40,8 @@ log = logging.getLogger(__name__)
 #: `fire()` no-ops for every event while it is true.
 _writing_config = threading.Event()
 
-SNIPPET_CAP = 2000
+from agent.context import SNIPPET_CAP  # noqa: E402 — shared constant (design Part 3)
+
 STDOUT_CAP = 4000
 STDERR_FOR_REASON = 200
 PRE_BUDGET_S = 15.0
@@ -74,9 +75,9 @@ class _writing_config_marker:
 class HookRunner:
     """Runs the configured hooks for one workspace and session."""
 
-    def __init__(self, hooks: Iterable[HookConfig], workspace: Path, session_id: str) -> None:
+    def __init__(self, hooks: Iterable[HookConfig], workspace, session_id: str) -> None:
         self.hooks = list(hooks)
-        self.workspace = Path(workspace)
+        self.workspace = Path(getattr(workspace, "root", workspace))
         self.session_id = session_id
         self._depth = threading.local()
         self._pending: list[str] = []
@@ -110,9 +111,9 @@ class HookRunner:
     def _run_shell(self, hook: HookConfig, payload: Mapping) -> tuple[int | None, str, str]:
         """Run one shell hook; returns (exit_code|None on timeout, stdout<=4000, stderr)."""
         try:
-            stdin = json.dumps(payload)
+            stdin = json.dumps(payload) + "\n"
         except Exception:  # noqa: BLE001 — payload must serialize
-            stdin = "{}"
+            stdin = "{}\n"
         try:
             proc = subprocess.Popen(
                 list(hook.command), shell=False,
