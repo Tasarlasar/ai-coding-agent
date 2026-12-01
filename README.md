@@ -15,6 +15,9 @@ The design is inspired by Claude Code, GitHub Copilot and Cursor Agent, and foll
 - **Per-task context management.** Each task starts with a fresh history plus a short project summary. Large tool outputs are truncated, old bulky results are replaced by stubs, and the history is summarized when it nears the token budget.
 - **Token-efficient change log.** The runtime writes one line per successful write or edit (path and a one-sentence reason) to `<workspace>/.agent/changelog.log`, with no extra model call, and prints a summary of at most 15 lines after each task.
 - **Software factory (Project 2).** Ten SDLC stages, nine role agents plus a Reviewer, Markdown ground truth, parallel execution, per-role models, checkpoints, a 5-round debug loop and an iterate mode. See below.
+- **MCP tool servers (msh).** Local MCP servers (stdio or streamable-HTTP) become first-class tools under the `mcp` permission category: namespaced `mcp_<server>_<tool>` tools, one-time first-enable confirmation, scrubbed results, rate limits, per-server "always". See `docs/mcp-guide.md`.
+- **Skills (msh).** Local instruction packs with a token-capped always-included index, lazy `use_skill` loading, session pinning and five builtins. See `docs/skills-guide.md`.
+- **Hooks (msh).** Local automation on nine events (pre/post tool use, factory stages, permission decisions, errors): fail-closed pre guards (exit 2 blocks), prompt snippets injected into the conversation, IDE badges. See `docs/hooks-guide.md`.
 - **Web IDE (Project 2).** A VS Code style local IDE with editor, terminal, git, agent chat and the factory dashboard. See below.
 - **Offline tests.** A scripted `FakeProvider` lets the whole loop be tested without network access.
 
@@ -61,13 +64,14 @@ Records `CR-n` in `.factory/changerequests.md`, updates the Markdown ground trut
 
 ## IDE (Project 2)
 `python -m agent ide --workspace DIR` starts a local web IDE and opens it in your browser (add `--stub` for an offline demo with scripted agents, `--no-browser` to only print the link; the first start takes several seconds because LiteLLM is imported). The look and keyboard model follow VS Code:
-- Activity bar with Explorer, Search, Source Control (real git: status, diff, stage, commit, discard), Run and Factory, Agent Chat and Settings; resizable side bar and bottom panel; status bar.
+- Activity bar with Explorer, Search, Source Control (real git: status, diff, stage, commit, discard), Run and Factory, MCP Servers, Skills, Agent Chat and Settings; resizable side bar and bottom panel; status bar.
 - Explorer with file icons, inline create and rename (F2), drag and drop, delete confirmation and external-change polling.
 - Monaco editor with preview and pinned tabs, split editor groups, breadcrumbs, minimap, find and replace, and problem markers (JSON, CSS, HTML, JS/TS from Monaco, Python syntax from the server).
 - Quick open (`Ctrl/Cmd+P`) and command palette (`Ctrl/Cmd+Shift+P`) with fuzzy matching, `:` go to line, `@` symbols, `#` search in files. Dark Modern and Light Modern themes. Zen mode.
 - Integrated terminal (xterm.js on a PTY, macOS and Linux), Problems, Output, Changes and Factory panels.
 - Agent Chat: collapsed step groups, tool cards, inline permission cards (Allow once, Always, Deny), per-hunk Accept/Reject of agent writes, `#file` context chips, model picker.
 - Factory view: idea box, stack, concurrency and debug-round controls, live pipeline graph, stage tree, checkpoint approval, metrics, Iterate, resume.
+- MCP Servers panel: per-server state badges, first-enable Confirm, Retry, enable toggle, live `mcp_status_changed` updates. Skills panel: source badges, pin toggle, read-only body viewer. The Activity view renders hook invocations with allow/block/error badges and `GET /api/hooks` lists the configuration.
 - A Settings editor (user and workspace scope) that replaces `/config`, and an Activity viewer of every agent write.
 
 Security: the server binds `127.0.0.1` only (no option to change it), requires a random per-launch token (exchanged for an `HttpOnly` `SameSite=Strict` cookie), checks `Host` and `Origin`, sends a Content-Security-Policy, limits request sizes, routes every file path through the symlink-safe workspace check, and never sends API keys to the browser. The terminal and agent shell follow the `shell` permission. Node is not needed to run the IDE; the Monaco and xterm.js assets are vendored at pinned versions (see Vendored assets below). See `docs/ide-design.md`, `docs/USER_GUIDE.md` and `docs/security.md`.
@@ -210,13 +214,14 @@ docs/               design, security, user guide, testing, report and submission
 
 ## Testing
 ```
-.venv/bin/python -m pytest -q                                   # 609 passed, 1 skipped (about 96 s)
-.venv/bin/python scripts/e2e_check.py                           # 38/38 checks
+.venv/bin/python -m pytest -q                                   # 841 passed, 1 skipped (about 150 s)
+.venv/bin/python scripts/e2e_check.py                           # 43/43 checks
+.venv/bin/python scripts/e2e_msh_check.py                       # 19/19 checks (mcp + skills + hooks)
 IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs      # 74 passed (needs Node)
-.venv/bin/python scripts/blackbox_factory.py                    # 124/124 checks, all four stacks (about 22 s)
+.venv/bin/python scripts/blackbox_factory.py                    # 132/132 checks, four stacks + msh (about 24 s)
 .venv/bin/python scripts/ui_check.py                            # 180 PASS, 0 FAIL (about 70 s; needs Playwright)
 ```
-The first, second and fourth run offline and need no API key. The skipped test needs a non-loopback network address. CI runs pytest, e2e and the node tests on Python 3.12 and 3.14, the versions verified. Python 3.10 is the declared minimum and was only syntax-checked, and 3.11 and 3.13 were not run. `ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency), rewrites the screenshots in `docs/images/` and is an opt-in manual CI job. The numbers above were measured on 2026-11-30 on macOS with Python 3.14.8 and Node 26. See `docs/TESTING.md` for what each suite covers and what is not verified.
+The first, second and fourth run offline and need no API key. The skipped test needs a non-loopback network address. CI runs pytest, e2e and the node tests on Python 3.12 and 3.14, the versions verified. Python 3.10 is the declared minimum and was only syntax-checked, and 3.11 and 3.13 were not run. `ui_check.py` drives the IDE in headless Chromium through Playwright (installed under `/tmp`, not a project dependency), rewrites the screenshots in `docs/images/` and is an opt-in manual CI job. The numbers above were measured on 2026-12-01 on macOS with Python 3.14.8 and Node 26. See `docs/TESTING.md` for what each suite covers and what is not verified.
 
 Manual smoke checks that need a terminal (and, for the last item, a real model):
 
@@ -251,6 +256,9 @@ Manual smoke checks that need a terminal (and, for the last item, a real model):
 - `docs/security.md`: safeguards and their limits
 - `docs/factory-design.md`: the agentic software factory
 - `docs/ide-design.md`: the web IDE
+- `docs/mcp-guide.md`: MCP tool servers
+- `docs/skills-guide.md`: skills
+- `docs/hooks-guide.md`: hooks
 - `docs/USER_GUIDE.md`: task-oriented walkthrough with screenshots
 - `docs/TESTING.md`: what is tested and how, with measured counts
 - `docs/REPORT.md`, `docs/VIDEO_GUIDE.md`, `docs/SLIDES.md`, `docs/SUBMISSION.md`: submission material (technical report, video walkthrough guide, slides, checklist)

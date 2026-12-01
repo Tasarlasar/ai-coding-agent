@@ -160,8 +160,15 @@ def test_reject_is_refused_while_the_run_is_still_going_and_parallel_ownership_h
                     break
                 await asyncio.sleep(0.05)
             assert seen.is_set()
-            async with s.get(base + "/api/changes") as r:
-                devs = [c for c in (await r.json())["changes"] if c["role"] == "Developer"]
+            # the Tester starts while Developers may still be writing (parallel
+            # pipeline); poll briefly for the first Developer change record
+            devs = []
+            for _ in range(600):
+                async with s.get(base + "/api/changes") as r:
+                    devs = [c for c in (await r.json())["changes"] if c["role"] == "Developer"]
+                if devs:
+                    break
+                await asyncio.sleep(0.05)
             assert devs
             async with s.post(f"{base}/api/changes/{devs[0]['id']}/hunks", json={"decisions": {"0": "reject"}},
                               headers={"Origin": base}) as r:

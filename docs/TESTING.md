@@ -5,30 +5,35 @@ All numbers below were measured by running the suites on 2026-11-30 (macOS, Pyth
 ## Summary
 | Suite | Command | Result | Time | Needs |
 |---|---|---|---|---|
-| pytest | `.venv/bin/python -m pytest -q` | 609 passed, 1 skipped (610 collected) | 94 to 96 s | dev install |
-| end-to-end script | `.venv/bin/python scripts/e2e_check.py` | 38 of 38 | 23 s | none |
+| pytest | `.venv/bin/python -m pytest -q` | 841 passed, 1 skipped (842 collected) | 145 to 155 s | dev install |
+| end-to-end script | `.venv/bin/python scripts/e2e_check.py` | 43 of 43 | 24 s | none |
+| msh end-to-end script | `.venv/bin/python scripts/e2e_msh_check.py` | 19 of 19 | 5 s | none |
 | node tests | `IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs` | 74 passed, 0 failed | 0.3 s | Node 18+ |
-| black-box factory | `.venv/bin/python scripts/blackbox_factory.py` | 124 of 124 (31 per stack, 4 stacks) | 22 s | Node for the two node stacks |
+| black-box factory | `.venv/bin/python scripts/blackbox_factory.py` | 132 of 132 (124 for the 4 stacks + 8 msh) | 24 s | Node for the two node stacks |
 | browser check | `.venv/bin/python scripts/ui_check.py` | 180 PASS, 0 FAIL | 70 s | Playwright and Chromium under `/tmp/ui-venv` |
 
 None of these needs an API key or network access, except that `ui_check.py` installs Playwright into `/tmp/ui-venv` the first time. `ui_check.py` rewrites the PNGs in `docs/images/`, so check `git status` afterwards. The one skipped pytest test (`tests/test_ide_security.py`) needs a non-loopback network address and skips on a host without one. The node tests are also run once inside pytest (`tests/test_js_unit.py`), and pytest includes the black-box run for each stack (`tests/test_blackbox_factory.py`, 4 tests).
 
 ## What is tested and how
-### pytest (610 tests)
+### pytest (842 tests)
 | Area | Files | Tests | Method |
 |---|---|---|---|
 | Core agent (loop, tools, permissions, config, context, change log, secrets, workspace, provider) | `test_loop`, `test_tools`, `test_permissions`, `test_config`, `test_context`, `test_changelog`, `test_secrets`, `test_workspace`, `test_provider`, `test_cli`, `test_boundaries`, `test_flow`, `test_hooks_default` | 166 | the scripted `FakeProvider`, temp directories, symlink and traversal cases |
+| MCP (config, schema, security, test server, client, registry, permissions, http, integration) | `test_mcp_*` (9 files) | 100 | a real in-repo MCP test server (stdio and loopback streamable-HTTP): supervisor bridge, total teardown (no zombie subprocess, one loop thread), drop-and-reconnect, secret-free child env, received Authorization header, namespacing, allow/deny spellings, rate limits, caps, a fake model calling `mcp_test_add` through the loop |
+| Skills (loader, index, validator, packaging, activation) | `test_skills_*` (5 files) | 62 | three-source precedence, fail-safe denylist, 200-token index, `use_skill` through a real loop, wheel content and a throwaway-venv import |
+| Hooks (config, runner, loop, ide) | `test_hooks_*`, `test_ide_hooks` (4 files) | 59 | exit 0/1/2/timeout semantics with killpg, `{"decision": "ask"}` force-ask, snippet injection after results, `on_permission_decision` payloads, 15 s budget, reentrancy, secret-stripped env, `/api/hooks`, `hook_invoked` events |
+| msh factory/IDE integration | `test_factory_mcp`, `test_factory_skills`, `test_factory_stage_hooks`, `test_ide_mcp`, `test_ide_skills` | 25 | role tool grants, role-agent MCP calls through the gate, `blocked_by_hook` reporting, IDE mcp/skills routes |
 | Factory | `test_factory_*` (29 files) and `test_blackbox_factory` | 318 | scripted role agents with barriers (overlap and the concurrency cap without sleeping), a fake clock for backoff, validator cases for bad IDs, cycles and lost requirements, the 5-round debug cap, checkpoints, resume, role scopes, stacks, delivery checks, iterate, error mapping |
 | IDE server | `test_ide_*` (13 files) and `test_js_unit` | 126 | a real aiohttp server on a random port with HTTP and WebSocket clients: token and cookie auth, Host and Origin, throttling with a fake clock, file and git operations, hunks, review modes, settings masking, terminal, static asset checks |
 
-### End-to-end script (`scripts/e2e_check.py`, 38 checks)
-Runs the CLI and the stub factory as a user would, in temp workspaces, including an iterate run.
+### End-to-end scripts (`scripts/e2e_check.py`, 43 checks; `scripts/e2e_msh_check.py`, 19 checks)
+Run the CLI and the stub factory as a user would, in temp workspaces, including an iterate run. `e2e_msh_check` drives a real AgentLoop against the in-repo MCP test server with a workspace skill and one blocking plus one prompt hook: the gate prompt, scrubbed output, snippet injection and the permission-decision record.
 
 ### Node tests (`tests/js/`, 74 tests)
 Pure frontend modules without a DOM: tabs and editor groups, fuzzy matching, key parsing, settings model, chat logic, review logic, explorer logic, graph layout, quick input, shell state. The helper needs `IDE_JS` pointing at `agent/ide/static/js`.
 
-### Black-box factory (`scripts/blackbox_factory.py`, 124 checks)
-For each of `python-cli`, `python-api`, `static-web` and `node` it runs the stub factory in a temp directory and then checks the generated project from the outside: its own tests pass (count above zero), lint, `scripts/run.sh` serving a real HTTP request where the stack has a server, the delivery artifacts, the trace matrix, parallel overlap from timestamps, an out-of-scope write being refused, an iterate run that re-runs only the affected task and bumps `0.1.0` to `0.2.0`, and a run that cannot be fixed stopping after exactly 5 debug rounds with 6 test runs. Use `--stack NAME` to run one stack. Node stacks are skipped with a note if Node is missing.
+### Black-box factory (`scripts/blackbox_factory.py`, 132 checks: 124 for the stacks + 8 for the msh subsystems)
+For each of `python-cli`, `python-api`, `static-web` and `node` it runs the stub factory in a temp directory and then checks the generated project from the outside: its own tests pass (count above zero), lint, `scripts/run.sh` serving a real HTTP request where the stack has a server, the delivery artifacts, the trace matrix, parallel overlap from timestamps, an out-of-scope write being refused, an iterate run that re-runs only the affected task and bumps `0.1.0` to `0.2.0`, and a run that cannot be fixed stopping after exactly 5 debug rounds with 6 test runs. The `run_msh` pass covers the msh subsystems: hooks firing during a real passing run, a blocking `pre_factory_stage` hook failing closed and reported as `blocked_by_hook`, and the skills wiring. Use `--stack NAME` to run one stack. Node stacks are skipped with a note if Node is missing.
 
 ### Browser check (`scripts/ui_check.py`, 180 checks)
 Starts the IDE with scripted agents on a random port and drives it in headless Chromium: editor tokens, tabs and groups, explorer create, rename, move and delete, quick open and palette, search, SCM, Problems, themes, terminal output, chat with a permission card, hunk accept and reject, factory run with checkpoints and the graph, Settings including clearing a per-role field, activity, no CSP violations or page errors, and only 127.0.0.1 requests. It saves the screenshots used in `docs/USER_GUIDE.md`, and each one was inspected by eye (notes were kept during the finish work).

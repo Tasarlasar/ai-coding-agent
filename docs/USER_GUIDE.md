@@ -22,6 +22,14 @@ For a local or hosted OpenAI-compatible endpoint:
 .venv/bin/python -m agent --api-base http://localhost:8000/v1 --model openai/<model-id>
 ```
 
+## 2b. Extend the agent: MCP servers, skills, hooks
+
+**MCP servers** (external tool servers, category `mcp`, default `ask`) are configured in the `mcp_servers` block of `config.json` (global) or `<workspace>/.agent/config.json` (workspace wins). A stdio server is confirmed once before its first launch; `/mcp` in the REPL lists every server's transport, state, tool count and last error. Its tools appear as `mcp_<server>_<tool>` and follow the normal permission prompt (`server: first-argument`); answering *always* silences only that server for the session. See `docs/mcp-guide.md`.
+
+**Skills** are local instruction packs. Five ship built in (`write-tests`, `git-commit-hygiene`, `code-review`, `debug-loop-discipline`, `docs-update`); add your own under `~/.config/agent-cli/skills/` or `<workspace>/.agent/skills/` as `<name>/SKILL.md`. The model loads a body through the `use_skill` tool on demand; pin one up front with `--skill <name>` or `#<name>` in the REPL, and list them with `/skills`.
+
+**Hooks** are local automation in `<workspace>/.agent/hooks.json` (or the global one): a shell command or prompt snippet on events such as `pre_tool_use`, `post_tool_use`, `on_permission_decision` or `pre_factory_stage`. Pre hooks fail closed (exit 2 blocks the action with your stderr text); everything else never breaks a task. See `docs/hooks-guide.md`.
+
 ## 3. Build a whole project with the factory
 Offline demo first (scripted agents, no key):
 ```
@@ -88,7 +96,7 @@ Source Control (`Ctrl/Cmd+Shift+G`) shows changed files. Click one for a diff, u
 `` Ctrl+` `` opens an integrated terminal in the workspace. It is a real shell with your rights, so it is not limited by the agent's permissions, and it works on macOS and Linux only.
 
 ### Ask the agent
-Open the chat with `Ctrl/Cmd+L`. Type a task, and use `#` to attach a file or folder. When a tool needs permission, a card appears in the conversation: Allow once, Always (this session) or Deny. Each write shows a diff with Accept and Reject for each hunk or the whole file. Reject puts the previous content back on disk. The Stop button ends a running task. Pick a model from the picker under the input.
+Open the chat with `Ctrl/Cmd+L`. Type a task, and use `#` to attach a file or folder. When a tool needs permission, a card appears in the conversation: Allow once, Always (this session) or Deny. Each write shows a diff with Accept and Reject for each hunk or the whole file. Reject puts the previous content back on disk. The Stop button ends a running task. Pick a model from the picker under the input. The Activity view also shows hook invocations (allow/block/error badges) as they fire.
 
 ![Agent chat](images/ide-chat.png)
 
@@ -96,6 +104,9 @@ Open the chat with `Ctrl/Cmd+L`. Type a task, and use `#` to attach a file or fo
 Open Run and Factory from the activity bar (or the command palette, "Show Run and Factory"), type the idea, choose a stack, concurrency and debug rounds, and press Start. The pipeline graph shows each stage and parallel task live. At a checkpoint a banner offers Approve, Reject with a note, or Abort, with links to the artifact to read first. Click a node or artifact to open it as a read-only tab, where IDs such as `REQ-2` link to their entries. When a run has finished, Iterate takes a change request, and Resume appears for interrupted runs. The Activity view lists every agent write with its role and reason.
 
 ![Factory](images/ide-factory.png)
+
+### MCP servers and Skills panels
+The MCP Servers view (activity bar) lists every configured server with its transport, a state badge (connected, connecting, pending-confirm, error, disabled) and tool count. Confirm approves a stdio server's first launch, Retry reconnects a failed one, and the enable toggle writes the workspace config. The Skills view lists every installed skill with its source (builtin, global, workspace), description and body viewer; Pin loads a skill into every task this session. Both panels update live while the IDE runs.
 
 ### Settings and themes
 The Settings gear opens a searchable settings editor with User and Workspace tabs. Set the model, endpoint, per-role models, checkpoints and permissions there. API keys are write-only: the page shows only whether a key is set. The Workspace tab cannot change models, endpoints or keys, by design. Switch between Dark Modern and Light Modern from the command palette ("Color Theme").
