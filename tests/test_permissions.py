@@ -29,7 +29,7 @@ def gate_for(tmp_path, perms, answers=(), session=None):
 
 def test_resolve_mode_defaults_and_merge(tmp_path):
     s = config.load_settings(tmp_path).settings
-    assert [resolve_mode(c, s) for c in config.CATEGORIES] == ["allow", "ask", "ask", "ask"]
+    assert [resolve_mode(c, s) for c in config.CATEGORIES] == ["allow", "ask", "ask", "ask", "ask"]
     s = config.load_settings(tmp_path, {"permissions": {"shell": "deny"}}).settings
     assert resolve_mode("shell", s) == "deny" and resolve_mode("write", s) == "ask"
 

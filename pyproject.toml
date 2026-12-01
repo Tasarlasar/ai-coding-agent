@@ -20,13 +20,13 @@ classifiers = [
     "Topic :: Software Development",
 ]
 requires-python = ">=3.10"
-dependencies = ["litellm>=1.109.1,<2", "aiohttp>=3.9"]
+dependencies = ["litellm>=1.109.1,<2", "aiohttp>=3.9", "mcp>=2.3.0,<3"]
 [project.optional-dependencies]
 dev = ["pytest"]
 [project.scripts]
 agent = "agent.cli:main"
 [tool.setuptools]
-packages = ["agent", "agent.providers", "agent.factory", "agent.ide"]
+packages = ["agent", "agent.mcp", "agent.skills", "agent.skills_builtin", "agent.hooks", "agent.providers", "agent.factory", "agent.ide"]
 
 [tool.setuptools.package-data]
 "agent.ide" = ["static/*.html", "static/css/**/*", "static/js/**/*", "static/vendor/**/*"]

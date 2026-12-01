@@ -53,6 +53,7 @@ class Tool:
     category: str
     schema: dict
     run: Callable[[dict, ToolContext], ToolResult]
+    server: str | None = None  # set for MCP tools: the owning server's name
 
 
 def _err(msg: str) -> ToolResult:

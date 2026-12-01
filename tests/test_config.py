@@ -29,7 +29,8 @@ def write_global(data):
 
 def test_defaults(ws):
     loaded = load_settings(ws)
-    assert dict(loaded.settings.permissions) == {"read": "allow", "write": "ask", "edit": "ask", "shell": "ask"}
+    assert dict(loaded.settings.permissions) == {
+        "read": "allow", "write": "ask", "edit": "ask", "shell": "ask", "mcp": "ask"}
     assert loaded.settings.max_steps == 25 and loaded.settings.shell_timeout_s == 60
     assert loaded.sources["permissions.shell"] == "default" and not loaded.warnings
 
@@ -70,7 +71,7 @@ def test_corrupt_file_falls_back_and_is_not_overwritten(ws):
     write_ws(ws, "{not json")
     s = load_settings(ws)
     assert any("invalid" in w for w in s.warnings)
-    assert [s.settings.permissions[c] for c in config.CATEGORIES] == ["allow", "ask", "ask", "ask"]
+    assert [s.settings.permissions[c] for c in config.CATEGORIES] == ["allow", "ask", "ask", "ask", "ask"]
     with pytest.raises(ConfigError):
         save_setting("workspace", "permissions.shell", "allow", ws)
     assert (ws / ".agent" / "config.json").read_text() == "{not json"

@@ -10,21 +10,24 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
-CATEGORIES = ("read", "write", "edit", "shell")
+CATEGORIES = ("read", "write", "edit", "shell", "mcp")
 MODES = ("allow", "ask", "deny")
 _STRICTNESS = {"deny": 0, "ask": 1, "allow": 2}
 
 DEFAULTS: dict[str, Any] = {
     "model": None,
     "api_base": None,
-    "permissions": {"read": "allow", "write": "ask", "edit": "ask", "shell": "ask"},
+    "permissions": {"read": "allow", "write": "ask", "edit": "ask", "shell": "ask", "mcp": "ask"},
     "max_steps": 25,
     "shell_timeout_s": 60,
     "output_limit_chars": 8000,
     "context_budget_tokens": 60000,
+    "mcp_max_servers": 20,
+    "skill_body_max_chars": 4000,
 }
 GLOBAL_ONLY = ("model", "api_base")
-WORKSPACE_KEYS = ("max_steps", "shell_timeout_s", "output_limit_chars", "context_budget_tokens")
+WORKSPACE_KEYS = ("max_steps", "shell_timeout_s", "output_limit_chars", "context_budget_tokens",
+                  "mcp_max_servers", "skill_body_max_chars")
 UNSET = object()
 
 
@@ -43,6 +46,8 @@ class Settings:
     shell_timeout_s: float
     output_limit_chars: int
     context_budget_tokens: int
+    mcp_max_servers: int
+    skill_body_max_chars: int
 
 
 @dataclass(frozen=True)
@@ -110,6 +115,8 @@ _VALIDATORS = {
     "shell_timeout_s": lambda v: _is_num(v) and 1 <= v <= 600,
     "output_limit_chars": lambda v: _is_int(v) and 500 <= v <= 100000,
     "context_budget_tokens": lambda v: _is_int(v) and 2000 <= v <= 2_000_000,
+    "mcp_max_servers": lambda v: _is_int(v) and 1 <= v <= 100,
+    "skill_body_max_chars": lambda v: _is_int(v) and 500 <= v <= 50000,
 }
 
 
