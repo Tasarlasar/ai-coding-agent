@@ -32,15 +32,40 @@ def make_client(env=None, **kw):
 
 
 def child_pids():
-    """PIDs of live mcp_test_server child processes of this test process."""
+    """PIDs of live mcp_test_server processes spawned by this test process.
+
+    Linux: /proc is authoritative (reading cmdline directly is immune to
+    `ps` output quirks — on the Ubuntu runners used by CI, `ps -eo
+    pid,ppid,command` does not reliably include argv, so the ps parser
+    returns [] even while a server is verifiably running). A live server
+    has a non-empty cmdline; an exited or reaped one does not.
+    Other platforms: `ps` fallback (macOS dev machines).
+    """
+    marker = "mcp_test_server"
+    me = os.getpid()
+    pids: list[int] = []
+    if os.path.isdir("/proc"):
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid == me:
+                continue
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    cmd = f.read().decode("utf-8", "replace")
+            except OSError:
+                continue  # process gone between listdir and read
+            if marker in cmd:
+                pids.append(pid)
+        return pids
     out = subprocess.run(["ps", "-eo", "pid,ppid,command"], capture_output=True, text=True).stdout
-    pids = []
     for line in out.splitlines():
         parts = line.split(None, 2)
         if len(parts) < 3:
             continue
         pid, ppid, cmd = parts
-        if ppid == str(os.getpid()) and "mcp_test_server" in cmd:
+        if ppid == str(me) and marker in cmd:
             pids.append(int(pid))
     return pids
 
@@ -133,21 +158,25 @@ def test_disconnect_is_idempotent_and_reaps_subprocess(client):
 
 def test_reconnect_after_drop_spawns_fresh_server():
     c = make_client()
-    c.connect()
-    assert c.call_tool("add", {"a": 1, "b": 2}).text == "3"
-    pids = child_pids()
-    assert len(pids) == 1
-    os.kill(pids[0], 9)
-    time.sleep(0.3)
-    # the drop triggers teardown + backoff + one fresh connect + refresh,
-    # and the retried call lands on the new server process
-    res = c.call_tool("add", {"a": 4, "b": 4})
-    assert res.ok and res.text == "8"
-    assert len(child_pids()) == 1
-    # exactly one live loop thread for this server
-    live = thread_names("test")
-    assert len(live) == 1 and live[0].is_alive()
-    c.disconnect()
+    try:
+        c.connect()
+        assert c.call_tool("add", {"a": 1, "b": 2}).text == "3"
+        pids = child_pids()
+        assert len(pids) == 1
+        os.kill(pids[0], 9)
+        time.sleep(0.3)
+        # the drop triggers teardown + backoff + one fresh connect + refresh,
+        # and the retried call lands on the new server process
+        res = c.call_tool("add", {"a": 4, "b": 4})
+        assert res.ok and res.text == "8"
+        assert len(child_pids()) == 1
+        # exactly one live loop thread for this server
+        live = thread_names("test")
+        assert len(live) == 1 and live[0].is_alive()
+    finally:
+        # always disconnect: a leaked connected client keeps its loop thread
+        # alive and cascades into every later thread-count assertion
+        c.disconnect()
     assert not child_pids()
 
 
@@ -188,13 +217,15 @@ def test_child_env_gets_resolved_config_values(tmp_path):
 
 def test_multiple_connect_cycles_leave_one_thread():
     c = make_client()
-    for _ in range(3):
+    try:
+        for _ in range(3):
+            c.connect()
+            assert c.call_tool("add", {"a": 1, "b": 1}).ok
+            c.disconnect()
         c.connect()
-        assert c.call_tool("add", {"a": 1, "b": 1}).ok
+        assert len(thread_names("test")) == 1
+    finally:
         c.disconnect()
-    c.connect()
-    assert len(thread_names("test")) == 1
-    c.disconnect()
 
 
 def test_call_tool_when_never_connected_autoconnects():

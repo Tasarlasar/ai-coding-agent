@@ -41,7 +41,10 @@ try:  # the official SDK; the seam below is the only place it is touched
 except Exception:  # pragma: no cover - depends on the environment
     _SDK_AVAILABLE = False
 
+_TEARDOWN_GRACE_S = 1.0
+_TEARDOWN_CANCEL_WAIT_S = 5.0
 _TEARDOWN_JOIN_S = 2.0
+_TEARDOWN_STOP_RETRIES = 3
 _RECONNECT_BACKOFF_S = 2.0
 
 
@@ -138,38 +141,63 @@ class MCPClient:
                 raise MCPError(f"MCP server '{self.cfg.name}' failed to start: {err!r}")
 
     def _teardown(self) -> None:
-        """The single destruction path (design steps 1-5), idempotent."""
+        """The single destruction path, idempotent.
+
+        Order matters: the graceful sentinel lets the supervisor unwind its
+        transport context managers WITHOUT a pending cancellation (the SDK's
+        shielded shutdown can be defeated by a native `task.cancel()`, which
+        is how stdio servers and loop threads were observed to leak on
+        Linux). Only if the graceful exit does not land within the grace
+        window do we escalate to cancellation. The loop stop is re-issued
+        until the thread exits, because a single scheduled stop can race
+        with the loop's callback processing.
+        """
         loop, thread = self._loop, self._thread
         task, ops = self._supervisor_task, self._ops
         if loop is None or thread is None:
             return
-        # 1. cancel a live supervisor so the transport CM __aexit__ runs
-        if task is not None and not task.done():
-            try:
-                loop.call_soon_threadsafe(task.cancel)
-            except RuntimeError:
-                pass
-        # 2. sentinel wakes a supervisor blocked on ops.get()
+        # 1. graceful sentinel first: the supervisor breaks its ops loop and
+        #    closes the transports on an orderly cancellation-free path
         if ops is not None:
             try:
                 loop.call_soon_threadsafe(ops.put_nowait, None)
             except RuntimeError:
                 pass
-        # 3. wait (bounded) for the supervisor to finish; the CM exit here
-        #    reaps the stdio subprocess
         waited = 0.0
-        while task is not None and not task.done() and waited < _TEARDOWN_JOIN_S:
+        while task is not None and not task.done() and waited < _TEARDOWN_GRACE_S:
             time.sleep(0.05)
             waited += 0.05
-        # 4. stop the loop and join the (daemon) thread
-        try:
-            loop.call_soon_threadsafe(loop.stop)
-        except RuntimeError:
-            pass
-        thread.join(timeout=_TEARDOWN_JOIN_S)
+        # 2. escalate to cancellation so the CM __aexit__ still runs
+        if task is not None and not task.done():
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
+            # sentinel again: a supervisor blocked on ops.get() wakes on it
+            if ops is not None:
+                try:
+                    loop.call_soon_threadsafe(ops.put_nowait, None)
+                except RuntimeError:
+                    pass
+            # 3. wait (bounded) for the supervisor to finish; the CM exit
+            #    here reaps the stdio subprocess (graceful 2s + kill 2s)
+            waited = 0.0
+            while task is not None and not task.done() and waited < _TEARDOWN_CANCEL_WAIT_S:
+                time.sleep(0.05)
+                waited += 0.05
+        # 4. stop the loop and join the (daemon) thread; re-issue the stop
+        #    until the thread is gone or the retries are exhausted
+        for _ in range(_TEARDOWN_STOP_RETRIES):
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except RuntimeError:
+                break  # loop already closed: the thread has exited
+            thread.join(timeout=_TEARDOWN_JOIN_S)
+            if not thread.is_alive():
+                break
         if thread.is_alive():
-            log.warning("mcp: loop thread for '%s' did not exit within %.0fs",
-                        self.cfg.name, _TEARDOWN_JOIN_S)
+            log.warning("mcp: loop thread for '%s' did not exit; leaving the "
+                        "daemon thread behind", self.cfg.name)
         # 5. clear every handle so the next connect() starts clean
         self._thread = None
         self._ops = None
