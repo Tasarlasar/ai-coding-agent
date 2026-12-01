@@ -102,6 +102,7 @@ class FactoryService:
                 user_touched=self.user_touched, terminal_active=self.svc.terminal_active,
                 max_steps_explicit=explicit, iterate_of=iterate_of if change_request else None,
                 change_request=change_request,
+                mcp_registry=getattr(self.svc, "mcp", None),
                 tool_wrapper=lambda tools, role, node_id, run_id: self.svc.changes.wrap_tools(
                     tools, role, node_id, review_mode, run_id))
         except BaseException:

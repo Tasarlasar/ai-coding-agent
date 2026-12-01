@@ -16,6 +16,7 @@ from agent.factory.config import (command_problem, DEFAULT_PREFIXES, load_factor
 from agent.factory import iterate
 from agent.factory.roles import ROLES
 from agent.factory.runner import FactoryRunner
+from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.factory.store import valid_run_id
 
 MAX_IDEA = 4000
@@ -201,11 +202,13 @@ def main(argv: list[str], *, input_fn: Callable[[str], str] = input, out: Callab
         return {"y": "yes", "yes": "yes", "a": "always", "always": "always"}.get(ans, "no")
 
     try:
+        mcp_registry = MCPRegistry(load_mcp_configs(workspace.root), workspace, base,
+                                   confirm=lambda p: "no")  # headless: first-enable must happen interactively
         runner = FactoryRunner(workspace, base, fs, factory, "" if iterating else idea, resume=args.resume,
                                iterate_of=base_run, change_request=idea if iterating else "", confirm=confirm,
                                session_allow=session_allow, auto_checkpoints=args.yes_checkpoints,
                                stub=args.stub, max_steps_explicit=loaded.sources.get("max_steps") != "default",
-                               config_warnings=[])
+                               config_warnings=[], mcp_registry=mcp_registry)
     except (ValueError, FileNotFoundError) as exc:
         out(str(exc))
         return 2
@@ -240,4 +243,5 @@ def main(argv: list[str], *, input_fn: Callable[[str], str] = input, out: Callab
     result = runner.result
     out("")
     out(result.report)
+    mcp_registry.close()  # the headless run owned the registry
     return result.exit_code

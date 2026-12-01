@@ -20,6 +20,7 @@ import { pendingTotal, recordedToast, waitingToast } from './review.js';
 import { onPermissionRequest, onPermissionResolved, restorePermissions, setPermissionShown } from './permissions.js';
 import { applyEditorPrefs, initSettings, showSettings } from './settings.js';
 import { initWelcome, markSeen, renderWelcome, wantWelcome } from './views/welcome.js';
+import { mountMcp, onMcpStatus, unmountMcp } from './views/mcp-settings.js';
 import { installShortcuts } from './shortcuts.js';
 import { app, store } from './store.js';
 import { openTerminal, terminalOpen, focusTerminal, setTerminalTheme } from './terminal.js';
@@ -93,6 +94,7 @@ function onIdeEvent(ev) {
   else if (ev.type === 'change_recorded') { refreshChanges(); onChangeRecorded(d); const t = recordedToast(d); if (t) toast(t, 'info', 4000); }
   else if (ev.type === 'permission_request') { onPermissionRequest(d); store.set({ agent: 'waiting' }); }
   else if (ev.type === 'permission_resolved') { onPermissionResolved(d); store.set({ agent: chatRunning ? 'thinking' : 'idle' }); }
+  else if (ev.type === 'mcp_status_changed') onMcpStatus(d);
 }
 
 function onEvent(ev) {
@@ -139,6 +141,7 @@ function setView(name) {
   unmountFactorySide();
   unmountSearch();
   unmountScm();
+  unmountMcp();
   if (name !== 'diff') disposeDiffView();
   if (name !== 'gitdiff') disposeGitDiff();
   if (EDITOR_VIEWS.has(name) || name === 'diff' || name === 'gitdiff') {
@@ -151,6 +154,7 @@ function setView(name) {
     center.classList.remove('hidden');
     clear(center);
     if (name === 'factory') { mountFactorySide(side); renderFactoryView(); }
+    else if (name === 'mcp') { mountMcp(side, center); }
     else if (name !== 'settings') side.append(h('div', { class: 'side-head', text: 'Activity' }),
       h('div', { class: 'muted', style: 'padding:0 10px', text: 'What agents changed, by role and run.' }));
     if (name === 'settings') showSettings(side);

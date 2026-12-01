@@ -28,6 +28,7 @@ export const ICONS = {
   'new-file': ['M4 1.5h5l3.5 3.5v9.5h-8.5z', 'M9 1.5v3.5h3.5', 'M8 8v4', 'M6 10h4'],
   'new-folder': ['M1.5 3.5h4l1.5 1.5h7.5v8.5h-13z', 'M8 7.5v4', 'M6 9.5h4'],
   refresh: ['M13 8a5 5 0 1 1-1.6-3.7', 'M13 2.5v3h-3'],
+  plug: ['M5 1.5v3.5', 'M11 1.5v3.5', 'M3 5h10v3.5a5 5 0 0 1-10 0z', 'M8 13.5v1.5'],
   collapse: ['M2 2.5h12v11H2z', 'M5 8h6'],
   lock: ['M4.5 7.5h7v6h-7z', 'M6 7.5v-2a2 2 0 0 1 4 0v2'],
   'split-right': ['M2 2.5h12v11H2z', 'M8 2.5v11'],

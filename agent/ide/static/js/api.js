@@ -69,4 +69,8 @@ export const api = {
   gitCommit: (message) => request('POST', '/api/git/commit', { message }),
   gitDiscard: (paths) => request('POST', '/api/git/discard', { paths, confirm: true }),
   checkPython: (text) => request('POST', '/api/check/python', { text }),
+  mcpStatus: () => request('GET', '/api/mcp/status'),
+  mcpToggle: (name, enabled) => request('POST', '/api/mcp/toggle', { name, enabled }),
+  mcpConfirm: (name) => request('POST', '/api/mcp/confirm', { name }),
+  mcpRetry: (name) => request('POST', '/api/mcp/retry', { name }),
 };

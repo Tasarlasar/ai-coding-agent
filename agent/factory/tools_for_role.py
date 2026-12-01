@@ -32,8 +32,13 @@ def _store_target(store: RunStore, role: str, ctx: ToolContext, path: Path) -> t
     return None, None
 
 
-def tools_for_role(role: RoleSpec, store: RunStore, bus=None, task_id: str | None = None) -> dict[str, Tool]:
-    """Return the tool registry for a role: allowed tools only, atomic file writes, `unknown` tool."""
+def tools_for_role(role: RoleSpec, store: RunStore, bus=None, task_id: str | None = None,
+                   mcp_registry=None, skill_registry=None) -> dict[str, Tool]:
+    """Return the tool registry for a role: allowed tools only, atomic file writes, `unknown` tool.
+
+    MCP tools are opt-in per role: a role gets exactly the namespaced
+    `mcp_*` names enumerated in `role.mcp_tools`, never the whole registry.
+    """
     base = build_tools()
     out: dict[str, Tool] = {n: base[n] for n in role.tools if n in base}
 
@@ -117,4 +122,10 @@ def tools_for_role(role: RoleSpec, store: RunStore, bus=None, task_id: str | Non
             {"question": {"type": "string", "description": "the open question (max 300 chars)"},
              "default": {"type": "string", "description": "the assumption you will use (max 200 chars)"}},
             ["question", "default"]), unknown)
+
+    if mcp_registry is not None and role.mcp_tools:
+        available = mcp_registry.all_tools()
+        for name in role.mcp_tools:
+            if name in available:
+                out[name] = available[name]
     return out

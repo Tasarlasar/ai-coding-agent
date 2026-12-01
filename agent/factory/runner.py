@@ -130,7 +130,8 @@ class FactoryRunner:
                  test_executor: Callable[[], TestRun] | None = None, max_steps_explicit: bool = False,
                  config_warnings: list[str] | None = None,
                  tool_wrapper: Callable[[dict, str, str, str], dict] | None = None,
-                 iterate_of: str | None = None, change_request: str = "") -> None:
+                 iterate_of: str | None = None, change_request: str = "",
+                 mcp_registry=None, skill_registry=None, hook_runner=None) -> None:
         self.workspace, self.base, self.fs = workspace, base_settings, fs
         self.idea = idea
         self.resumed = resume is not None
@@ -192,7 +193,8 @@ class FactoryRunner:
         self.rc = RunContext(workspace, base_settings, fs, self.store, self.bus, self.recorder, provider_factory,
                              self.cancel, self.clock, self.confirm, self.session_allow,
                              threading.BoundedSemaphore(fs.concurrency), max_steps_explicit, stub,
-                             tool_wrapper=tool_wrapper)
+                             tool_wrapper=tool_wrapper,
+                             mcp_registry=mcp_registry, skill_registry=skill_registry, hook_runner=hook_runner)
         self.rc.spacer = CallSpacer(fs.min_call_interval_s, self.clock)
         self.warnings: list[str] = list(config_warnings or [])
         self.result: RunResult | None = None

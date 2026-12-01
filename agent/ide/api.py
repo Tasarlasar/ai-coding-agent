@@ -19,6 +19,8 @@ from agent.ide.terminal import TerminalManager
 from agent.ide.files import FileError, FileService
 from agent.ide.security import read_json, MAX_FILE_BODY
 from agent.ide.watcher import Watcher
+from agent.mcp import MCPRegistry, load_mcp_configs
+from agent.mcp.config import record_mcp_confirmed, set_mcp_enabled
 
 if TYPE_CHECKING:  # pragma: no cover
     from agent.ide.app import IdeServer
@@ -48,6 +50,13 @@ class Services:
         self.last_usage: dict = {}
         self.hub = WsHub(self)
         self.broker = PermissionBroker(lambda t, d: self.hub.publish_ide(t, **d), cfg.permission_timeout_s)
+        # MCP: once per server process; first-enable confirmation is deferred
+        # to the settings panel (confirm=None), eager connect runs on a
+        # background thread so startup never blocks on server health.
+        self.mcp = MCPRegistry(
+            load_mcp_configs(cfg.workspace.root), cfg.workspace,
+            self.settings.effective().settings, confirm=None, connect_async=True,
+            on_status=lambda row: self.hub.publish_ide("mcp_status_changed", **row))
         self.chat = ChatSession(self)
         self.factory = FactoryService(self)
         self.files.on_user_change = self.factory.note_user_change
@@ -83,9 +92,14 @@ class Services:
 
     async def close(self) -> None:
         """Stop background work before the server closes."""
+        loop = asyncio.get_running_loop()
+        if getattr(self, "mcp", None) is not None:
+            # close the registry BEFORE deny_all so pending prompts resolve,
+            # then the stdio subprocesses die
+            await loop.run_in_executor(None, self.mcp.close)
+            self.mcp = None
         self.broker.deny_all()
         self.chat.stop()
-        loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, self.terminals_close_all)
         await loop.run_in_executor(None, self.factory.close)
         await loop.run_in_executor(None, self.chat.join)
@@ -285,6 +299,57 @@ def register(app: web.Application, server: "IdeServer") -> None:
     @_guard
     async def check_py(request: web.Request) -> web.Response:
         return web.json_response(await blocking(check_python, (await read_json(request, 1_100_000)).get("text")))
+
+    # ---- MCP routes (status, toggle, confirm, retry) ----
+
+    @_guard
+    async def mcp_status(request: web.Request) -> web.Response:
+        return web.json_response({"servers": await blocking(svc.mcp.status)})
+
+    @_guard
+    async def mcp_toggle(request: web.Request) -> web.Response:
+        body = await read_json(request)
+        name = body.get("name")
+        if not isinstance(name, str) or not name:
+            raise FileError(400, "invalid", "name is required")
+        enabled = bool(body.get("enabled"))
+        entry = await blocking(set_mcp_enabled, ws.root, name, enabled)
+        if entry is None:
+            raise FileError(404, "not_found", f"no configured MCP server named {name!r}")
+        applied = await blocking(svc.mcp.set_enabled, name, enabled)
+        return web.json_response({"name": name, "enabled": enabled, "applied": applied,
+                                  "servers": await blocking(svc.mcp.status)})
+
+    @_guard
+    async def mcp_confirm(request: web.Request) -> web.Response:
+        body = await read_json(request)
+        name = body.get("name")
+        if not isinstance(name, str) or svc.mcp.config(name) is None:
+            raise FileError(404, "not_found", f"no configured MCP server named {name!r}")
+        cfg_row = next((r for r in svc.mcp.status() if r["name"] == name), None)
+        cmd = " ".join(getattr(svc.mcp.config(name), "command", ()) or ())
+        prompt = (f"First launch of MCP stdio server '{name}': subprocess `{cmd or '(unknown)'}`. "
+                  f"Allow? [mcp-setup]")
+        answer = await blocking(svc.broker.ask, prompt)
+        confirmed = answer in ("yes", "always")
+        if confirmed:
+            await blocking(record_mcp_confirmed, ws.root, name)
+            await blocking(svc.mcp.connect, name)
+        return web.json_response({"name": name, "confirmed": confirmed, "answer": answer,
+                                  "servers": await blocking(svc.mcp.status)})
+
+    @_guard
+    async def mcp_retry(request: web.Request) -> web.Response:
+        body = await read_json(request)
+        name = body.get("name")
+        if not isinstance(name, str) or svc.mcp.config(name) is None:
+            raise FileError(404, "not_found", f"no configured MCP server named {name!r}")
+        connected = await blocking(svc.mcp.connect, name)
+        if connected:
+            await blocking(svc.mcp.refresh, name)
+        return web.json_response({"name": name, "connected": connected,
+                                  "servers": await blocking(svc.mcp.status)})
+
     app.router.add_get("/", index)
     app.router.add_get("/api/git/status", git_status)
     app.router.add_get("/api/git/branch", git_branch)
@@ -294,6 +359,10 @@ def register(app: web.Application, server: "IdeServer") -> None:
     app.router.add_post("/api/git/commit", git_commit)
     app.router.add_post("/api/git/discard", git_discard)
     app.router.add_post("/api/check/python", check_py)
+    app.router.add_get("/api/mcp/status", mcp_status)
+    app.router.add_post("/api/mcp/toggle", mcp_toggle)
+    app.router.add_post("/api/mcp/confirm", mcp_confirm)
+    app.router.add_post("/api/mcp/retry", mcp_retry)
     app.router.add_get("/api/search", search_get)
     app.router.add_get("/api/files/list", files_list)
     app.router.add_get("/ws", svc.hub.handler)

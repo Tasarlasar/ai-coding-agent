@@ -255,6 +255,35 @@ class MCPRegistry:
         self._publish(name)
         return self._states[name].state == "connected"
 
+    def set_enabled(self, name: str, enabled: bool) -> bool:
+        """Enable or disable one server in memory (config writes go through `save_mcp_server`)."""
+        import dataclasses
+        if name not in self._configs:
+            return False
+        cfg = self._configs[name]
+        if cfg.enabled != enabled:
+            self._configs[name] = dataclasses.replace(cfg, enabled=enabled)
+        if enabled:
+            return self.connect(name)
+        st = self._states[name]
+        with self._lock:
+            client = self._clients.pop(name, None)
+        if client is not None:
+            try:
+                client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+        with self._lock:
+            st.tools = {}
+        st.state = "disabled"
+        st.last_error = None
+        self._publish(name)
+        return True
+
+    def config(self, name: str):
+        """The (possibly replaced) MCPServerConfig for one server."""
+        return self._configs.get(name)
+
     def refresh(self, name: str) -> bool:
         """Re-discover one connected server's tools."""
         if name not in self._configs:

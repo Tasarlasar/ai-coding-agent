@@ -208,6 +208,24 @@ def _parse_server(name_raw: Any, entry: Any) -> MCPServerConfig | None:
     )
 
 
+def set_mcp_enabled(workspace: Path, name: str, enabled: bool) -> dict | None:
+    """Flip one workspace mcp_servers entry's `enabled` flag in the raw file.
+
+    Returns the updated entry, or None when the server is not configured.
+    """
+    path = appconfig.workspace_config_path(workspace)
+    data, warns = appconfig._read_json(path)
+    for w in warns:
+        _warn(w)
+    servers = (data or {}).get("mcp_servers")
+    if not isinstance(servers, dict) or name not in servers or not isinstance(servers[name], dict):
+        return None
+    entry = dict(servers[name])
+    entry["enabled"] = bool(enabled)
+    save_mcp_server(workspace, name, entry)
+    return entry
+
+
 def load_mcp_configs(workspace: Path, env: Mapping[str, str] | None = None) -> list[MCPServerConfig]:
     """Load and merge mcp_servers from the global and workspace raw config files.
 

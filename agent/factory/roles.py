@@ -25,6 +25,8 @@ class RoleSpec:
     tools: tuple
     scopes: Callable[[ScopeContext], tuple]
     default_max_steps: int
+    mcp_tools: tuple = ()   # NAMESPACED mcp_<server>_<tool> names this role may use
+    skills: tuple = ()      # skill names injected into this role's prompt (msh-013)
 
 
 _COMMON = """You are one role in an automated software factory. You communicate only through the Markdown

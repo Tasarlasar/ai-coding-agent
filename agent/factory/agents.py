@@ -58,6 +58,10 @@ class RunContext:
     spacer: object = None  # CallSpacer shared by all agents of the run
     # optional (tools, role, node_id, run_id) -> tools; the IDE uses it to capture write/edit before/after text
     tool_wrapper: Callable[[dict, str, str, str], dict] | None = None
+    # session-level registries threaded in by the CLI/IDE entrypoints (msh slices)
+    mcp_registry: object = None
+    skill_registry: object = None
+    hook_runner: object = None
     rng: random.Random = field(default_factory=random.Random)
     confirm_lock: threading.Lock = field(default_factory=threading.Lock)
     scope_log: list = field(default_factory=list)
@@ -152,7 +156,8 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
         elif kind == "context":
             rc.bus.publish("context_usage", role=role, task_id=node_id, **data)
 
-    tools = tools_for_role(spec_role, rc.store, rc.bus, node_id)
+    tools = tools_for_role(spec_role, rc.store, rc.bus, node_id,
+                           mcp_registry=rc.mcp_registry, skill_registry=rc.skill_registry)
     if rc.tool_wrapper is not None:
         tools = rc.tool_wrapper(tools, role, node_id, rc.store.run_id)
     loop = AgentLoop(provider, tools, rc.workspace, settings,
