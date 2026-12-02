@@ -29,8 +29,14 @@ def iter_files(root: Path) -> list[Path]:
         rel = p.relative_to(root).parts
         if any(part in SKIP_DIRS or part.endswith(".egg-info") for part in rel[:-1]) or p.is_symlink():
             continue
-        if p.is_file() and p.stat().st_size <= MAX_FILE_BYTES:
-            out.append(p)
+        if any(".tmp." in part or part.endswith(".tmp") for part in rel):
+            continue  # transient atomic-save file from a concurrent writer
+        try:
+            if not p.is_file() or p.stat().st_size > MAX_FILE_BYTES:
+                continue
+        except OSError:
+            continue  # vanished between listing and stat (parallel rename)
+        out.append(p)
     return out
 
 

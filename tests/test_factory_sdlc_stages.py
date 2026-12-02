@@ -408,3 +408,34 @@ def test_budget_warns_at_eighty_percent(tmp_path):
     runner.recorder.tokens["Integrator"] = 4100
     assert runner.run().outcome == "passed"
     assert any("token budget for Integrator is at" in str(e.data.get("message")) for e in events(runner, "warning"))
+
+
+def test_iter_files_skips_transient_tmp_and_tolerates_vanishing(tmp_path, monkeypatch):
+    from agent.factory.delivery import iter_files
+    (tmp_path / "README.md").write_text("# demo\n")
+    (tmp_path / "csv2json").mkdir()
+    (tmp_path / "csv2json" / "cli.py").write_text("x = 1\n")
+    (tmp_path / "README.md.tmp.2307.991").write_text("transient")
+    (tmp_path / "notes.tmp").write_text("transient")
+    files = {p.relative_to(tmp_path).as_posix() for p in iter_files(tmp_path)}
+    assert "README.md" in files and "csv2json/cli.py" in files
+    assert not any(".tmp" in f for f in files)
+
+    # a file that vanishes between is_file() and stat() must be skipped, not crash
+    import pathlib
+    (tmp_path / "ghost.md").write_text("here then gone")
+    real_is_file = pathlib.Path.is_file
+
+    def ghost_is_file(self):
+        return True if self.name == "ghost.md" else real_is_file(self)
+    monkeypatch.setattr(pathlib.Path, "is_file", ghost_is_file)
+    real_stat = pathlib.Path.stat
+
+    def vanishing_stat(self, **kw):
+        if self.name == "ghost.md":
+            raise FileNotFoundError(str(self))
+        return real_stat(self, **kw)
+    monkeypatch.setattr(pathlib.Path, "stat", vanishing_stat)
+    listed = iter_files(tmp_path)
+    assert listed is not None  # must not raise
+    assert not any(p.name == "ghost.md" for p in listed)
