@@ -57,3 +57,15 @@ def test_real_pytest_run_leaves_audit_empty(tmp_path):
     after = snapshot_hashes(tmp_path, audit_ignored)
     res = audit_changes(before, after, lambda p: False, lambda p: False)
     assert res.violations == [] and res.warnings == []
+
+
+def test_audit_ignores_macos_and_editor_noise(tmp_path):
+    (tmp_path / "src").mkdir()
+    before = snapshot_hashes(tmp_path, audit_ignored)
+    (tmp_path / ".DS_Store").write_bytes(b"\x00\x00")
+    (tmp_path / "src" / "._cache").write_text("x")
+    (tmp_path / "Thumbs.db").write_text("x")
+    after = snapshot_hashes(tmp_path, audit_ignored)
+    res = audit_changes(before, after, lambda p: False, lambda p: False)
+    assert res.violations == [] and res.warnings == []
+    assert audit_ignored(".DS_Store") and audit_ignored("src/._foo") and audit_ignored("Thumbs.db")

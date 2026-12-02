@@ -10,7 +10,8 @@ from typing import Callable, Iterable, Mapping, Sequence
 WRITE_TOOLS = ("write_file", "edit_file")
 AUDIT_IGNORE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache",
                      ".mypy_cache", ".ruff_cache", ".tox", ".agent"}
-AUDIT_IGNORE_NAMES = ("*.pyc", ".coverage", ".coverage.*", "*.egg-info")
+AUDIT_IGNORE_NAMES = ("*.pyc", ".coverage", ".coverage.*", "*.egg-info",
+                      ".DS_Store", "._*", "Thumbs.db", ".Spotlight-V100", ".Trashes")
 
 
 def _regex(pattern: str) -> re.Pattern:
