@@ -62,6 +62,8 @@ Useful flags: `--stack {auto,python-cli,python-api,static-web,node}`, `--concurr
 ```
 Records `CR-n` in `.factory/changerequests.md`, updates the Markdown ground truth incrementally (existing IDs are kept), re-runs only the affected tasks, tests and docs, adds a section to `CHANGELOG.md` and bumps the minor version. It stops with a clear message if the workspace has no finished factory run. The IDE has an Iterate button for the same thing.
 
+A five-minute live demo runbook (CLI, IDE, chat, and a live factory run) is in `docs/DEMO_P2.md`.
+
 ## IDE (Project 2)
 `python -m agent ide --workspace DIR` starts a local web IDE and opens it in your browser (add `--stub` for an offline demo with scripted agents, `--no-browser` to only print the link; the first start takes several seconds because LiteLLM is imported). The look and keyboard model follow VS Code:
 - Activity bar with Explorer, Search, Source Control (real git: status, diff, stage, commit, discard), Run and Factory, MCP Servers, Skills, Agent Chat and Settings; resizable side bar and bottom panel; status bar.
