@@ -66,9 +66,18 @@ injected right after the tool result, capped at 2000 characters.
 - Hook subprocesses run `shell=False` in a new session; the group is
   SIGKILLed on timeout. Secrets are stripped from their environment.
 - No hook fires while a config writer runs (the `_writing_config` flag).
-- The combined wall time of one `pre_*` fire is capped at 15 s; a hook
-  that would start after the deadline is skipped with a warning and
-  treated as allow — use `timeout_s` for critical guards.
+- The 15 s budget of one `pre_*` fire is a *start* deadline: hooks that
+  would start after it are skipped with a warning, but a hook that is
+  already running keeps its own `timeout_s` (validated up to 300 s) —
+  one slow hook can hold the gate for minutes. Keep `timeout_s` low on
+  critical guards.
+- **Budget-skip is allow in a fail-closed path.** When a guard is
+  skipped because the 15 s deadline passed, the action proceeds as if
+  the hook had allowed it. A lower-priority blocking guard can
+  therefore be silently bypassed when higher-priority hooks consume
+  the budget. If that matters for your setup, give the critical guard
+  the highest priority (hooks run in priority order) and a low
+  `timeout_s`.
 - Hooks are reentrancy-guarded (depth 1).
 
 ## Observing

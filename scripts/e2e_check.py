@@ -153,14 +153,22 @@ run_ts = {e.task_id: e.ts for e in r.bus.since(0) if e.type == "node_status" and
 done_ts = {e.task_id: e.ts for e in r.bus.since(0) if e.type == "node_status" and e.data["status"] == "done"}
 check("parallel tasks overlap in time", run_ts["TASK-2"] < done_ts["TASK-1"] and run_ts["TASK-1"] < done_ts["TASK-2"], f"{run_ts['TASK-1']} {run_ts['TASK-2']}")
 check("tester starts while coding runs", run_ts["testing:author"] < done_ts["coding:gate"])
-r2, _ = factory_run({"concurrency": 2})
+# concurrency: fully scripted (no real pytest subprocess), so the check tests scheduling,
+# not runner-machine speed; the default-concurrency run above covers the real test command.
+def _ok_tests():
+    return TestRun(True, 0, "4 passed in 0.1s", 4, 0, 4, "pytest")
+r2, _ = factory_run({"concurrency": 2}, test_executor=_ok_tests)
 cur = [0]; mx = [0]
 def watch(e):
     if e.type == "node_status" and e.stage:
         cur[0] += {"running": 1, "done": -1, "failed": -1, "cancelled": -1}.get(e.data["status"], 0)
         mx[0] = max(mx[0], cur[0])
 r2.bus.subscribe(watch)
-check("concurrency cap is respected", r2.run().outcome == "passed" and mx[0] <= 2, f"peak {mx[0]}")
+res2 = r2.run()
+check("concurrency cap is respected", mx[0] <= 2, f"peak {mx[0]}")
+_diag2 = (f"outcome {res2.outcome}; failed {res2.summary.get('failed_tasks')}; "
+          f"skipped {res2.summary.get('skipped_tasks')}; warnings {res2.warnings}")
+check("concurrency-2 run passes end to end", res2.outcome == "passed", _diag2)
 from agent.factory.executor import NodeResult, ParallelExecutor
 from agent.factory.graph import Node
 from agent.factory.scheduler import Scheduler
