@@ -421,7 +421,7 @@ def test_iter_files_skips_transient_tmp_and_tolerates_vanishing(tmp_path, monkey
     assert "README.md" in files and "csv2json/cli.py" in files
     assert not any(".tmp" in f for f in files)
 
-    # a file that vanishes between is_file() and stat() must be skipped, not crash
+    # a file that vanishes between is_file/is_symlink and stat must be skipped, not crash
     import pathlib
     (tmp_path / "ghost.md").write_text("here then gone")
     real_is_file = pathlib.Path.is_file
