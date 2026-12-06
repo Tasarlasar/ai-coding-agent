@@ -4,7 +4,12 @@ A personal AI coding agent for the terminal, written in Python, with an agentic 
 
 The design is inspired by Claude Code, GitHub Copilot and Cursor Agent, and follows a Kiro-style task flow: understand, inspect, plan, execute, verify, report.
 
-**Video:** [Watch the explainer](https://youtu.be/fjXLvg5oUKE)
+## Project reports and videos
+
+| | Report | Explainer video |
+|---|---|---|
+| **Project 1** — terminal agent | [REPORT_P1.md](REPORT_P1.md) | [Watch](https://youtu.be/fjXLvg5oUKE) |
+| **Project 2** — factory, IDE, MCP, skills, hooks | [REPORT_P2.md](REPORT_P2.md) | [Watch](https://youtu.be/u_iLZP8EgKU) |
 
 ## Features
 
@@ -254,6 +259,8 @@ Manual smoke checks that need a terminal (and, for the last item, a real model):
 
 ## See also
 
+- `REPORT_P1.md`: Project 1 technical report (terminal agent)
+- `REPORT_P2.md`: Project 2 technical report (factory, IDE, MCP, skills, hooks)
 - `docs/design-decisions.md`: choices and tradeoffs
 - `docs/security.md`: safeguards and their limits
 - `docs/factory-design.md`: the agentic software factory
