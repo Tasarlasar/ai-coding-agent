@@ -133,9 +133,13 @@ class AgentLoop:
                         preview = secrets.scrub(result.content[:4000], secrets.secret_values(os.environ))
                         self._notify("result", {"id": call.id, "ok": result.ok, "preview": preview})
                     self.context.add_tool_result(messages, call.id, result.content)
-                    if self.hook_runner is not None:
-                        for snippet in self.hook_runner.pending_snippets():
-                            self.context.inject_snippet(messages, snippet)
+                # Hook snippets are injected only after the full batch of tool
+                # results is contiguous: a user message between tool results
+                # breaks the assistant tool_use -> tool_result pairing required
+                # by Anthropic-style backends.
+                if self.hook_runner is not None:
+                    for snippet in self.hook_runner.pending_snippets():
+                        self.context.inject_snippet(messages, snippet)
                 if outcome == "cancelled":
                     break
             else:

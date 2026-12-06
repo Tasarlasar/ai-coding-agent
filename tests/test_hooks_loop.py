@@ -184,3 +184,30 @@ def test_inject_snippet_never_raises_and_caps():
         ContextManager.inject_snippet(None, msgs, object())
     except Exception:
         raise AssertionError("inject_snippet raised on non-string content")
+
+
+def test_snippet_never_splits_tool_result_batch(tmp_path):
+    """Regression: a prompt snippet injected between two tool results of one
+    assistant turn breaks the tool_use -> tool_result pairing on
+    Anthropic-style backends (Bedrock 'Expected toolResult blocks')."""
+    (tmp_path / "a.txt").write_text("x")
+    (tmp_path / "b.txt").write_text("y")
+    hook = sh_hook("remind", "task_start", action="prompt",
+                   snippet="Follow the workspace conventions.")
+    loop, provider, _, _h = make(tmp_path, [
+        Response(tool_calls=[call("read_file", {"path": "a.txt"}),
+                             call("read_file", {"path": "b.txt"})]),
+        Response(text="done"),
+    ], [hook], confirm=lambda p: "yes")
+    result = loop.run_task("go")
+    assert result.outcome == "done"
+    second = provider.calls[1]
+    roles = [m["role"] for m in second]
+    tool_positions = [i for i, r in enumerate(roles) if r == "tool"]
+    assert len(tool_positions) == 2, roles
+    # the two tool results must be adjacent: nothing between them
+    assert tool_positions[1] == tool_positions[0] + 1, roles
+    # the snippet is a user message that comes after the full batch
+    snippet_idx = next(i for i, m in enumerate(second)
+                       if m["role"] == "user" and str(m.get("content", "")).startswith("[hook]"))
+    assert snippet_idx > tool_positions[1], [m.get("role") for m in second]
