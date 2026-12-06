@@ -75,6 +75,9 @@ class ValidationContext:
     stack: str | None = None  # stack the user chose; the design must use it
 
 
+STAGE_ROLES = ("testing", "documentation", "quality", "security", "release", "acceptance")
+
+
 def _num(id_: str) -> int:
     m = re.search(r"(\d+)$", id_)
     return int(m.group(1)) if m else 0
@@ -298,13 +301,18 @@ def _check_coverage(stage: str, docs: Mapping[str, Document], out: list[Problem]
 
     reqs = [r for r in entries("spec.md", "REQ") if r.fields.get("status") != "dropped"]
     if stage == "design":
-        covered = {c for d in entries("design.md", "DES") for c in d.list_field("covers")}
+        live_des = [d for d in entries("design.md", "DES") if d.fields.get("status") != "dropped"]
+        covered = {c for d in live_des for c in d.list_field("covers")}
         for r in reqs:
             if r.id not in covered:
                 out.append(Problem("dropped_req", "design.md", r.id, r.line, f"{r.id} is not covered by any DES"))
         implemented = {i for t in entries("tasks.md", "TASK") for i in t.list_field("implements")}
-        for d in entries("design.md", "DES"):
-            if d.id not in implemented:
+        for d in live_des:
+            realized = d.fields.get("realized_by")
+            if realized is not None and realized not in STAGE_ROLES:
+                out.append(Problem("bad_realized_by", "design.md", d.id, d.line,
+                                    f"{d.id}: realized_by must be one of {', '.join(STAGE_ROLES)}"))
+            if d.id not in implemented and not realized:
                 out.append(Problem("dropped_req", "tasks.md", d.id, d.line, f"{d.id} is not implemented by any TASK"))
     elif stage == "testing":
         verified = {v for t in entries("tests.md", "TEST") for v in t.list_field("verifies")}

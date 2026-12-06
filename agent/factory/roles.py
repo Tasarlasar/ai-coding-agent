@@ -72,7 +72,10 @@ interfaces: see below with exactly one fenced python or text block holding the s
 Every DES must be implemented by a TASK: '### TASK-n: title', fields implements: [DES-n], reqs: [REQ-n],
 owns: [relative file paths, never tests/, docs/, scripts/, .github/, CHANGELOG.md or VERSION], depends: [TASK-n] or [], role: Developer.
 Tasks that can run in parallel must own different files. Plan only source-code tasks: do not create tasks
-for tests, test fixtures or docs, because the Tester and Writer roles produce those. Also write handoffs/design.md ('## Summary').""",
+for tests, test fixtures or docs, because the Tester and Writer roles produce those. A DES whose work is
+done by a pipeline stage instead of code (the test approach, the documentation plan, quality or security
+work) carries the field realized_by: testing or realized_by: documentation (or quality, security, release,
+acceptance) and needs no TASK: describe that stage's approach in the entry body. Also write handoffs/design.md ('## Summary').""",
               READ_TOOLS + ("write_file", "unknown"),
               lambda c: _run(c, "design.md", "tasks.md", "handoffs/design.md"), 15))
 _add(RoleSpec("Developer", _COMMON + """

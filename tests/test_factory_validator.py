@@ -97,3 +97,36 @@ def test_review_validation():
     assert validate_review(ok) == []
     bad = parse_document("---\nid: r\nstage: design\nauthor: Reviewer\nstatus: final\n---\n## Verdict\nverdict: maybe\n## Notes\n")
     assert "bad_verdict" in codes(validate_review(bad))
+
+
+def test_des_realized_by_stage_needs_no_task():
+    """A DES with realized_by: testing (or documentation) is exempt from the
+    TASK-implementation rule, but still counts for REQ coverage; a bad stage
+    name is rejected; dropped DES are exempt too."""
+    from agent.factory.formats import parse_document
+    from agent.factory.validator import validate_stage
+    spec = parse_document(
+        "---\nid: spec\nstage: requirements\nauthor: Analyst\nstatus: final\nupdated: x\n---\n"
+        "## Requirements\n### REQ-1: core\npriority: must\nacceptance: works\n"
+        "### REQ-7: docs\npriority: must\nacceptance: documented\n")
+    design = parse_document(
+        "---\nid: design\nstage: design\nauthor: Architect\nstatus: final\nupdated: x\n---\n## Decisions\n"
+        "### DES-1: core\ncovers: [REQ-1]\ninterfaces: none\nbody\n"
+        "### DES-2: test approach\ncovers: []\nrealized_by: testing\ninterfaces: none\npytest under tests/\n"
+        "### DES-3: docs plan\ncovers: [REQ-7]\nrealized_by: documentation\ninterfaces: none\nREADME and docs/\n")
+    tasks = parse_document(
+        "---\nid: tasks\nstage: design\nauthor: Architect\nstatus: final\nupdated: x\n---\n## Tasks\n"
+        "### TASK-1: core\nimplements: [DES-1]\nreqs: [REQ-1]\nowns: [src/x.py]\ndepends: []\nrole: Developer\n")
+    docs = {"spec.md": spec, "design.md": design, "tasks.md": tasks}
+    problems = [p for p in validate_stage("design", docs, None, None)
+                if p.code != "missing_section"]
+    assert problems == [], [f"{p.code} {p.message}" for p in problems]
+
+    bad = parse_document(design_entries := (
+        "---\nid: design\n---\n## Decisions\n"
+        "### DES-1: core\ncovers: [REQ-1]\ninterfaces: none\nbody\n"
+        "### DES-2: x\ncovers: []\nrealized_by: lunch\ninterfaces: none\n"))
+    docs2 = {"spec.md": spec, "design.md": bad, "tasks.md": tasks}
+    problems2 = [p for p in validate_stage("design", docs2, None, None)]
+    assert any(p.code == "bad_realized_by" for p in problems2)
+    assert any(p.code == "dropped_req" and p.id == "REQ-7" for p in problems2)
