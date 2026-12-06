@@ -192,7 +192,10 @@ def _check_tasks(name: str, doc: Document, ctx: ValidationContext, out: list[Pro
     for t in tasks:
         owns = t.list_field("owns")
         if not owns:
-            out.append(Problem("task_no_owns", name, t.id, t.line, f"{t.id} owns no files"))
+            out.append(Problem("task_no_owns", name, t.id, t.line,
+                                f"{t.id} owns no files (tasks must create source files; tests/, docs/, "
+                                "scripts/, CI and release files are written by other roles — delete this "
+                                "task and cover its REQs from a code task instead of inventing files)"))
         for p in owns:
             bad = (p.startswith("/") or ".." in p.split("/") or "\0" in p
                    or p.startswith((".factory", ".agent", "tests/", "docs/", ".github/", "scripts/"))
