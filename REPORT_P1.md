@@ -104,7 +104,7 @@ The requirements come from the project brief and the author's instructions.
 
 ### 5.1 Overview
 
-![System architecture](diagrams/architecture.svg)
+![System architecture](docs/diagrams/architecture.svg)
 
 <details>
 <summary>Mermaid source</summary>
@@ -137,7 +137,7 @@ The CLI is the only module that talks to the user. It selects the workspace, loa
 
 ### 5.3 Agent loop at runtime
 
-![Agent loop sequence](diagrams/agent-loop.svg)
+![Agent loop sequence](docs/diagrams/agent-loop.svg)
 
 <details>
 <summary>Mermaid source</summary>
@@ -185,7 +185,7 @@ sequenceDiagram
 
 ### 5.4 Permission resolution
 
-![Permission flow](diagrams/permission-flow.svg)
+![Permission flow](docs/diagrams/permission-flow.svg)
 
 <details>
 <summary>Mermaid source</summary>
@@ -218,7 +218,7 @@ flowchart TD
 
 ### 5.5 Context management pipeline
 
-![Context pipeline](diagrams/context-pipeline.svg)
+![Context pipeline](docs/diagrams/context-pipeline.svg)
 
 <details>
 <summary>Mermaid source</summary>
@@ -247,7 +247,7 @@ flowchart TD
 
 ### 5.6 Data and file layout
 
-![Data and file layout](diagrams/data-layout.svg)
+![Data and file layout](docs/diagrams/data-layout.svg)
 
 <details>
 <summary>Mermaid source</summary>
