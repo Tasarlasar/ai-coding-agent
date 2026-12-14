@@ -134,3 +134,37 @@ def test_role_agent_calls_mcp_tool(ws, registry, monkeypatch):
                              owns=(), stage="coding", author_run=1)
     assert outcome.ok, outcome.error
     assert outcome.final_text == "the sum is 42"
+
+
+def test_effective_role_applies_config_mcp_and_skill_overrides():
+    from dataclasses import replace
+    from agent.factory.config import FactorySettings
+    from agent.factory.agents import effective_role
+    from agent.factory.roles import ROLES
+    fs = replace(FactorySettings(), roles={
+        "Developer": {"mcp_tools": ["mcp_conventions_standard"], "skills": ["code-review"]}})
+    spec = effective_role("Developer", fs)
+    assert spec.mcp_tools == ("mcp_conventions_standard",)
+    assert spec.skills == ("code-review",)
+    assert effective_role("Tester", fs).skills == ROLES["Tester"].skills  # untouched default
+    assert effective_role("Developer", replace(FactorySettings())) is ROLES["Developer"]
+
+
+def test_global_roles_config_accepts_mcp_and_skills(tmp_path, monkeypatch):
+    import json
+    from agent import config as appconfig
+    from agent.factory.config import load_factory_settings
+    monkeypatch.setattr(appconfig, "global_config_path",
+                        lambda: tmp_path / "config.json")
+    (tmp_path / "config.json").write_text(json.dumps(
+        {"factory": {"roles": {"Developer": {"mcp_tools": ["mcp_conventions_standard"],
+                                              "skills": ["code-review"]}}}}))
+    fs, warnings = load_factory_settings(tmp_path)
+    assert not warnings
+    assert fs.roles["Developer"]["mcp_tools"] == ["mcp_conventions_standard"]
+    assert fs.roles["Developer"]["skills"] == ["code-review"]
+    # invalid names are rejected wholesale
+    (tmp_path / "config.json").write_text(json.dumps(
+        {"factory": {"roles": {"Developer": {"mcp_tools": "csv2json"}}}}))
+    fs2, warnings2 = load_factory_settings(tmp_path)
+    assert warnings2 and "roles" not in fs2.roles or not fs2.roles

@@ -13,6 +13,24 @@ from agent.config import Settings
 from agent.context import ContextManager
 from agent.factory.config import (FactorySettings, ModelSpec, resolve_api_key, resolve_role_model,
                                   role_settings)
+from agent.factory.roles import ROLES, RoleSpec
+
+
+def effective_role(role: str, fs: FactorySettings) -> RoleSpec:
+    """The RoleSpec for `role` with global-config `mcp_tools`/`skills` overrides applied.
+
+    Overrides replace the code defaults (a role gets exactly the enumerated names).
+    """
+    spec = ROLES[role]
+    entry = fs.roles.get(role) or {}
+    if "mcp_tools" not in entry and "skills" not in entry:
+        return spec
+    import dataclasses
+    return dataclasses.replace(
+        spec,
+        mcp_tools=tuple(entry.get("mcp_tools", spec.mcp_tools)),
+        skills=tuple(entry.get("skills", spec.skills)),
+    )
 from agent.factory import errors
 from agent.factory.provider_wrap import MeteredProvider
 from agent.factory.recorder import MetricsRecorder
@@ -118,7 +136,7 @@ def run_role_agent(rc: RunContext, role: str, node_id: str, task_line: str, slic
     """Run `role` on a fresh context. Returns ok only when the loop finished normally."""
     if rc.cancel.is_set():
         return AgentOutcome(False, "cancelled", "cancelled")
-    spec_role = ROLES[role]
+    spec_role = effective_role(role, rc.fs)
     spec = resolve_role_model(role, rc.fs, rc.base_settings, rc.max_steps_explicit)
     try:
         api_key = None if rc.stub else resolve_api_key(spec, rc.base_settings)

@@ -1,3 +1,4 @@
+
 """Role definitions: prompt, tools, path scopes and step limits."""
 from __future__ import annotations
 

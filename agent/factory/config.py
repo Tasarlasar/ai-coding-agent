@@ -152,6 +152,14 @@ def _roles_ok(v: Any) -> bool:
             return False
         if "token_budget" in entry and not _int(entry["token_budget"], 1000, 5_000_000):
             return False
+        if "mcp_tools" in entry and not (isinstance(entry["mcp_tools"], list)
+                                         and all(isinstance(t, str) and re.fullmatch(r"mcp_[a-z0-9_]+", t)
+                                                 for t in entry["mcp_tools"])):
+            return False
+        if "skills" in entry and not (isinstance(entry["skills"], list)
+                                     and all(isinstance(s, str) and re.fullmatch(r"[a-z0-9_-]{1,50}", s)
+                                             for s in entry["skills"])):
+            return False
     return True
 
 

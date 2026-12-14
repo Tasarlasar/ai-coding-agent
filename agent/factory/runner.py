@@ -312,6 +312,13 @@ class FactoryRunner:
             dr = extras.get("debug_rounds")
             if isinstance(dr, str) and dr.isdigit():
                 self._counters["author_runs"].setdefault("__debug_rounds__", int(dr))
+            # Retry budgets are not progress: a resumed failed run gets fresh
+            # correction/revision rounds, or the gate fails again immediately
+            # without a single new author attempt (audit issue 3).
+            prior_state = (extras.get("state") or "")
+            if prior_state in ("failed", "stage_failed", "aborted"):
+                for kind in ("corrections", "revisions"):
+                    self._counters[kind] = {}
             st.update_extras(**{k: dict(v) for k, v in self._counters.items()})
             last = st.read_test_run()
             if last is not None:
