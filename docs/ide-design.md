@@ -1,4 +1,6 @@
 # IDE design (Project 2)
+
+> Historical material from the earlier agent. For Ciro, see the [project record](CIRO.md) and [current commands](USER_GUIDE.md).
 ## Decision
 A local web app: `python -m agent ide --workspace DIR` starts an aiohttp server on `127.0.0.1` and opens the browser. Python code (agent loop, factory, permission gate, config, change log) runs in the same process. WebSocket carries live events and commands; REST carries files, git and settings.
 | Option | For | Against | Verdict |

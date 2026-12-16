@@ -1,5 +1,7 @@
 # Build Your Own AI Coding Agent: Technical Project Report
 
+> Historical material from the earlier agent. For Ciro, see the [project record](CIRO.md) and [current commands](USER_GUIDE.md).
+
 - **Course project:** Project 1, Build Your Own AI Coding Agent
 - **Implementation:** Python 3.10+, `agent-cli` 0.1.0 (MIT licence)
 - **Repository layout:** see section 5.8 and the [README](../README.md)

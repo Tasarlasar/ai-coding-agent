@@ -1,4 +1,6 @@
-# Skills Guide
+# Ciro Skills Guide
+
+This guide covers [explicit provider chat](USER_GUIDE.md#2-ask-the-cli-agent-to-do-a-task). The default local goal runner does not load these tools.
 
 Skills are local instruction packs (a `SKILL.md` each) that keep agent
 behavior consistent without inflating every prompt. Content is trusted only

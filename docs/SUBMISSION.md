@@ -1,5 +1,7 @@
 # Submission Guide
 
+> Historical material from the earlier agent. For Ciro, see the [project record](CIRO.md) and [current commands](USER_GUIDE.md).
+
 ## Requirement map
 
 | Requirement | Where it is satisfied |

@@ -1,4 +1,4 @@
-# Hooks Guide
+# Ciro Hooks Guide
 
 Hooks are your automation points: local commands or prompt snippets that
 run when the agent acts. They are fail-safe by design — a broken guard

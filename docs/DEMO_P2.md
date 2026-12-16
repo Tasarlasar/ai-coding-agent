@@ -1,5 +1,7 @@
 # Project 2 Demo Runbook: 5-Minute Live Walkthrough
 
+> Historical material from the earlier agent. For Ciro, see the [project record](CIRO.md) and [current commands](USER_GUIDE.md).
+
 Everything in this demo runs on the real system: the real IDE, the real model (`claude-sonnet-4.5` through the local OpenAI-compatible gateway on port 8010), the real factory. No stub mode, no pre-recorded fake output.
 
 ## Setup before recording (5 minutes)

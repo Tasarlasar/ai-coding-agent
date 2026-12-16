@@ -1,79 +1,217 @@
-# Testing
+# Testing Ciro
 
-All numbers below were measured by running the suites on 2026-11-30 (macOS, Python 3.14.8 in `.venv`, Node 26.0.0, headless Chromium through Playwright). Timings are wall clock on one laptop.
+Use a disposable workspace for model-driven tests. Review the actions and the actual files. A plain-text answer, a successful shell command or a high token count cannot establish that a goal was met.
 
-## Summary
-| Suite | Command | Result | Time | Needs |
-|---|---|---|---|---|
-| pytest | `.venv/bin/python -m pytest -q` | 841 passed, 1 skipped (842 collected) | 145 to 155 s | dev install |
-| end-to-end script | `.venv/bin/python scripts/e2e_check.py` | 43 of 43 | 24 s | none |
-| msh end-to-end script | `.venv/bin/python scripts/e2e_msh_check.py` | 19 of 19 | 5 s | none |
-| node tests | `IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs` | 74 passed, 0 failed | 0.3 s | Node 18+ |
-| black-box factory | `.venv/bin/python scripts/blackbox_factory.py` | 133 of 133 (124 for the 4 stacks + 9 msh) | 24 s | Node for the two node stacks |
-| browser check | `.venv/bin/python scripts/ui_check.py` | 180 PASS, 0 FAIL | 70 s | Playwright and Chromium under `/tmp/ui-venv` |
+## Offline checks
 
-None of these needs an API key or network access, except that `ui_check.py` installs Playwright into `/tmp/ui-venv` the first time. `ui_check.py` rewrites the PNGs in `docs/images/`, so check `git status` afterwards. The one skipped pytest test (`tests/test_ide_security.py`) needs a non-loopback network address and skips on a host without one. The node tests are also run once inside pytest (`tests/test_js_unit.py`), and pytest includes the black-box run for each stack (`tests/test_blackbox_factory.py`, 4 tests).
+Run the commands from the repository root in sequence. The model and Neo4j are replaced with scripted responses or HTTP transports. Packaging tests may download build tools. The browser check installs Playwright and Chromium under a temporary environment if needed.
 
-## What is tested and how
-### pytest (842 tests)
-| Area | Files | Tests | Method |
-|---|---|---|---|
-| Core agent (loop, tools, permissions, config, context, change log, secrets, workspace, provider) | `test_loop`, `test_tools`, `test_permissions`, `test_config`, `test_context`, `test_changelog`, `test_secrets`, `test_workspace`, `test_provider`, `test_cli`, `test_boundaries`, `test_flow`, `test_hooks_default` | 166 | the scripted `FakeProvider`, temp directories, symlink and traversal cases |
-| MCP (config, schema, security, test server, client, registry, permissions, http, integration) | `test_mcp_*` (9 files) | 100 | a real in-repo MCP test server (stdio and loopback streamable-HTTP): supervisor bridge, total teardown (no zombie subprocess, one loop thread), drop-and-reconnect, secret-free child env, received Authorization header, namespacing, allow/deny spellings, rate limits, caps, a fake model calling `mcp_test_add` through the loop |
-| Skills (loader, index, validator, packaging, activation) | `test_skills_*` (5 files) | 62 | three-source precedence, fail-safe denylist, 200-token index, `use_skill` through a real loop, wheel content and a throwaway-venv import |
-| Hooks (config, runner, loop, ide) | `test_hooks_*`, `test_ide_hooks` (4 files) | 59 | exit 0/1/2/timeout semantics with killpg, `{"decision": "ask"}` force-ask, snippet injection after results, `on_permission_decision` payloads, 15 s budget, reentrancy, secret-stripped env, `/api/hooks`, `hook_invoked` events |
-| msh factory/IDE integration | `test_factory_mcp`, `test_factory_skills`, `test_factory_stage_hooks`, `test_ide_mcp`, `test_ide_skills` | 25 | role tool grants, role-agent MCP calls through the gate, `blocked_by_hook` reporting, IDE mcp/skills routes |
-| Factory | `test_factory_*` (29 files) and `test_blackbox_factory` | 318 | scripted role agents with barriers (overlap and the concurrency cap without sleeping), a fake clock for backoff, validator cases for bad IDs, cycles and lost requirements, the 5-round debug cap, checkpoints, resume, role scopes, stacks, delivery checks, iterate, error mapping |
-| IDE server | `test_ide_*` (13 files) and `test_js_unit` | 126 | a real aiohttp server on a random port with HTTP and WebSocket clients: token and cookie auth, Host and Origin, throttling with a fake clock, file and git operations, hunks, review modes, settings masking, terminal, static asset checks |
-
-### End-to-end scripts (`scripts/e2e_check.py`, 43 checks; `scripts/e2e_msh_check.py`, 19 checks)
-Run the CLI and the stub factory as a user would, in temp workspaces, including an iterate run. `e2e_msh_check` drives a real AgentLoop against the in-repo MCP test server with a workspace skill and one blocking plus one prompt hook: the gate prompt, scrubbed output, snippet injection and the permission-decision record.
-
-### Node tests (`tests/js/`, 74 tests)
-Pure frontend modules without a DOM: tabs and editor groups, fuzzy matching, key parsing, settings model, chat logic, review logic, explorer logic, graph layout, quick input, shell state. The helper needs `IDE_JS` pointing at `agent/ide/static/js`.
-
-### Black-box factory (`scripts/blackbox_factory.py`, 133 checks: 124 for the stacks + 9 for the msh subsystems)
-For each of `python-cli`, `python-api`, `static-web` and `node` it runs the stub factory in a temp directory and then checks the generated project from the outside: its own tests pass (count above zero), lint, `scripts/run.sh` serving a real HTTP request where the stack has a server, the delivery artifacts, the trace matrix, parallel overlap from timestamps, an out-of-scope write being refused, an iterate run that re-runs only the affected task and bumps `0.1.0` to `0.2.0`, and a run that cannot be fixed stopping after exactly 5 debug rounds with 6 test runs. The `run_msh` pass covers the msh subsystems: hooks firing during a real passing run, a blocking `pre_factory_stage` hook failing closed and reported as `blocked_by_hook`, and the skills wiring. Use `--stack NAME` to run one stack. Node stacks are skipped with a note if Node is missing.
-
-### Browser check (`scripts/ui_check.py`, 180 checks)
-Starts the IDE with scripted agents on a random port and drives it in headless Chromium: editor tokens, tabs and groups, explorer create, rename, move and delete, quick open and palette, search, SCM, Problems, themes, terminal output, chat with a permission card, hunk accept and reject, factory run with checkpoints and the graph, Settings including clearing a per-role field, activity, no CSP violations or page errors, and only 127.0.0.1 requests. It saves the screenshots used in `docs/USER_GUIDE.md`, and each one was inspected by eye (notes were kept during the finish work).
-
-## Live run
-One run against a real model was done. Gateway: an OpenAI-compatible endpoint on localhost, model `openai/claude-sonnet-4.5`, stack `python-cli`, concurrency 2, 14 steps per agent, checkpoints auto-approved. Idea: a small Python todo CLI (add, list, done, remove, JSON storage, unit tests).
-| | Run 1 | Run 2 |
-|---|---|---|
-| Outcome | failed at design gate | passed |
-| Wall time | 226 s | 1,177 s (19.6 min) |
-| Model calls | 17 | 145 |
-| Tokens | 158,773 | 1,476,058 |
-| Debug rounds | not reached | 1 of 5 |
-| Generated tests | not reached | 37 passed (`pytest -q` re-run by hand) |
-Run 1 failed because the Architect planned test-writing tasks that own `tests/`, which the validator rejects, and two corrections did not remove them. The Architect prompt and the validator message were changed (a regression test was added), and run 2 passed all ten stages and produced the release files and `DELIVERY_REPORT.md`. In run 2 the Reviewer used 66 of 145 calls and about 42 percent of tokens, and two Developer tasks needed three attempts each. Screenshots of the live run were not taken. The images in `docs/images/` come from the scripted agents.
-
-## Python versions
-| Python | Fresh venv install | pytest | e2e_check |
-|---|---|---|---|
-| 3.14.8 | ok | 609 passed, 1 skipped | 38 of 38 |
-| 3.12 | ok | 609 passed, 1 skipped | 38 of 38 |
-| 3.10, 3.11, 3.13 | not run | not run | not run |
-The declared minimum is 3.10. Only a syntax check was done for it: every `.py` file under `agent/`, `scripts/` and `tests/` parses with `ast.parse(feature_version=(3, 10))`. The system Python 3.9 is below the minimum. A first 3.12 run timed out in `test_ide_terminal` while the 3.14 suite was running at the same time, and passed when rerun alone, so that test is sensitive to machine load.
-
-CI (`.github/workflows/ci.yml`) runs pytest, `e2e_check.py` and the node tests on 3.12 and 3.14. A separate job runs `ui_check.py` and starts only by manual dispatch with the `browser` input. The workflow file was parsed but has not been seen running on GitHub from this work.
-
-## Not verified
-- Browsers other than Chromium (Firefox, Safari) and operating systems other than macOS (Windows, Linux). The IDE terminal cannot work on Windows (no PTY).
-- Python 3.10, 3.11 and 3.13 at run time.
-- Models other than `openai/claude-sonnet-4.5`, and the other three stacks, iterate mode and checkpoints with a person in the loop, against a live model.
-- The IDE chat and factory view driven by a live model (the live run used the CLI).
-- The quality of generated software beyond its own tests: the security scan is a regex heuristic, `ruff` and `mypy` were not installed here so lint steps that need them were skipped.
-- Long runs, large workspaces and many parallel runs. Only one run or chat task runs at a time in the IDE.
-
-## Running everything
-```
+```sh
 .venv/bin/python -m pytest -q
 .venv/bin/python scripts/e2e_check.py
-IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs
+.venv/bin/python scripts/e2e_msh_check.py
 .venv/bin/python scripts/blackbox_factory.py
-.venv/bin/python scripts/ui_check.py
+IDE_JS=agent/ide/static/js node --test tests/js/*.test.mjs
+CIRO_UI_IMAGES="$(mktemp -d)" .venv/bin/python scripts/ui_check.py
 ```
-Do not run the suites at the same time on a slow machine. The pytest run and `ui_check.py` both start servers, and the terminal test is timing sensitive.
+
+- `test_factory_agentic.py` exercises direct answers, delegation, shared budgets, permission boundaries, cancellation, compaction and failed-command feedback.
+- `test_local_knowledge.py` covers Ollama tool history, malformed responses, graph sync, symbol lookup and stale data.
+- The black-box script drives the CLI through accepted and rejected writes. The IDE tests exercise WebSocket events, activity, change review and goal history. Browser tests run against scripted tools. Check for an explicit browser skip even if the script exits successfully.
+- The core and extension suites cover file tools, hook decisions, MCP, skills, provider adapters, packaging and IDE services. The packaging tests build wheels and check installation in a fresh environment.
+
+## Local integration check
+
+Start Ollama and a disposable authenticated Neo4j instance as described in [the user guide](USER_GUIDE.md). Use a temporary workspace with these two files.
+
+```python
+# tax.py
+def calculate_tax(rate): return rate * 10
+```
+
+```python
+# check.py
+from tax import calculate_tax
+assert calculate_tax(3) == 300
+```
+
+Index the workspace. Ask the agent to use knowledge to find calculate_tax, correct the multiplier in tax.py and verify with `python3 check.py`. Approve only the intended edits and command. Inspect the resulting source and the actual run summary under `.factory/runs/`. Confirm the check runs after the edit, exits successfully and remains unchanged.
+
+Repeat indexing after the edit and check that only changed files are reindexed. A second unchanged sync should update zero files. Try the same symbol in two separate workspaces and verify that each lookup returns its own content. Changed or deleted source should never produce an old excerpt.
+
+## Measure coding changes with Aider Polyglot Python
+
+Use all 34 Python exercises from [Aider Polyglot](https://github.com/Aider-AI/polyglot-benchmark/tree/7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f/python/exercises/practice)
+for matched coding runs. Score each final file once against the unchanged tests.
+This local protocol measures single-file implementation under a tight budget.
+The [six-language leaderboard](https://aider.chat/2024/12/21/polyglot.html) uses a different protocol.
+Keep the Django suite below for repository navigation and graph retrieval.
+
+Start local Ollama with the Q4 model on macOS. From the project root, use the same
+Ollama version, model digest, machine, Python environment and benchmark script
+for both runs. Keep the output directory for future comparisons.
+
+The benchmark explicitly uses the Instruct checkpoint even if `CIRO_THINK` is set. Keep the server's KV cache precision fixed for paired comparisons. The `remaining-v1` reply policy assigns unused prompt space to generation. Inspect `budgets` for per-call limits and actual counts. The comparison script rejects mismatched policies.
+
+```sh
+RUN=$(mktemp -d)
+curl -fLsS https://codeload.github.com/Aider-AI/polyglot-benchmark/tar.gz/7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f -o "$RUN/tasks.tgz"
+ollama list
+.venv/bin/python -m scripts.benchmark_polyglot "$RUN/tasks.tgz" --check
+.venv/bin/python -m scripts.benchmark_polyglot "$RUN/tasks.tgz" --seed 17 > "$RUN/before.jsonl"
+.venv/bin/python -m scripts.compare_polyglot "$RUN/before.jsonl"
+# Apply the harness change, then start the second run from fresh starters.
+.venv/bin/python -m scripts.benchmark_polyglot "$RUN/tasks.tgz" --seed 17 > "$RUN/after.jsonl"
+.venv/bin/python -m scripts.compare_polyglot "$RUN/before.jsonl" "$RUN/after.jsonl"
+```
+
+- The evaluator checks the archive digest. `--check` verifies that the 34 reference
+  solutions pass all 584 tests and each starter fails at least one. Scoring runs
+  independently check the expected number of tests for every exercise.
+- Each exercise gets one disposable workspace, one autonomous FactoryRunner,
+  up to ten model calls by default and one submission. Use `--max-steps 2` to
+  reproduce the old cap or `--max-steps 25` to match the project default.
+  Paired comparisons require matching caps. Missing caps in older logs count
+  as two. Separate repairs still get at most two calls.
+  The model receives the starter and
+  instructions, with long instructions excerpted to fit the goal limit and
+  available in full in `instructions.md`. Only file reading, editing and writing
+  are available. No test feedback, reference solution, graph, shell or delegation
+  enters the model workspace.
+- A separate macOS sandbox runs the resulting file with the original tests.
+  It restricts reads and denies writes, network access and subprocesses.
+  A pass requires a changed file and every expected test passing without skips.
+  Timeouts, missing edits and model failures stay in the denominator. The runner's
+  own status can be `step_limit` even when the final edit passes.
+- Compare new passes and regressions, then inspect failing submissions. Token
+  totals in the agent records omit failed provider calls. Use server timings for
+  those calls. Treat repeated runs as development results and keep independent
+  tasks for testing transfer.
+
+Use fully solved exercises out of 34 as the primary score. For new first submissions,
+`edited` compares the final implementation text with the starter. The summary
+separates tests passing on changed files from
+tests already passing on untouched starters. Even a changed file can pass some
+tests without implementing the requested behavior. A change in the number of
+edited files also changes the denominator for that diagnostic. Keep the call
+budget and model settings alongside the score. If Ollama accepts a request but
+times out while generating, the submission keeps the latest saved file and a
+`provider_error` outcome. A missing server or model still stops the run.
+
+### Evaluate one repair after test feedback
+
+Keep the first submission intact. Use a new file for the repair run.
+
+```sh
+.venv/bin/python -m scripts.benchmark_polyglot "$RUN/tasks.tgz" --seed 17 --repair-from "$RUN/before.jsonl" > "$RUN/repairs.jsonl"
+```
+
+To replay an archived first submission with the 4,096-token window and 768-token reply cap, add `--legacy-input` and choose a fresh output path. Only the input uses the old settings. Repair calls use the current policy. Match cases and `first_hash` values before comparing two repair runs.
+
+The evaluator matches the saved prompts, revision and inference settings, then reruns the original tests on the saved files. A changed file that failed gets one repair attempt with up to two calls. Qwen sees the current implementation, the first failure and access to the instructions. The evaluator keeps the original tests and reference solution outside the workspace. It independently scores the resulting file, even if the repair failed to apply. Unchanged starters and already passing solutions receive no repair calls and stay in the denominator.
+
+Count `first_score.passed` and `score.passed` over all 34 rows. Report `attempted` and `edited` separately. `successes` counts individual tests for diagnosis, with zero credit for an incomplete test count. Call, time and token fields cover only the repair. These results measure recovery with extra inference and test feedback. Keep them separate from first submissions when using `scripts.compare_polyglot`.
+
+## Repeat the large-repository benchmark
+
+Use a disposable copy of [Django 5.2.3](https://github.com/django/django/tree/5.2.3) and the local services above. Run from the Ciro root with workspace reads allowed. Set `DJANGO` to the absolute source directory. Keep benchmark output outside the checkout.
+
+```sh
+.venv/bin/python -m agent factory --index --workspace "$DJANGO"
+.venv/bin/python -m scripts.benchmark_django --workspace "$DJANGO" --condition all
+```
+
+The first JSON line contains 30 timed lookups. Compare exact definition and file hits among the first three excerpts for 15 names and their descriptions. The next 12 lines give one run per question and condition. Set `--condition` to `retrieval`, `off`, `on` or `guided` to isolate a condition. Each agent run gets seven model calls. The benchmark denies writes, edits, shell and MCP, and does not load workspace hooks. Ciro still records run summaries in `.factory`. Keep this directory out of the index and recursive searches.
+
+Compare calls, cumulative tokens, elapsed seconds, automatic context lookups and total knowledge calls. Review the answers against Django's source. Count a success only when the behavior and the requested file and line references are correct. Inspect these four cases independently of the harness outcome.
+
+- Pagination must distinguish non-numeric input from an integer below one (`django/core/paginator.py`, lines 60–85).
+- Template loading must trace the shortcut in `django/shortcuts.py` at line 25 to the two branches of `django/template/loader.py` at lines 58–61.
+- Migration planning must explain how `clean_start` changes the initial applied state in `django/db/migrations/executor.py` at lines 27–30.
+- Slug generation must identify both normalization forms in `django/utils/text.py` at lines 461–468.
+
+Refresh the same index twice to measure a no-change sync separately. Repeat trials before inferring a trend. Ollama sampling, server warm-up and memory pressure affect results.
+
+### Retrieval results and next experiments, 16 December 2026
+
+To isolate retrieval, use the indexed workspace and leave Qwen unloaded.
+
+```sh
+.venv/bin/python -m scripts.benchmark_django --workspace "$DJANGO" --condition retrieval
+```
+
+The JSON `summary` separates names from descriptions. Each column below covers 15 lookups against 2,860 files. A definition must match path, line and name. The candidate count measures how often it appears anywhere after checking the source digest. The top-three metrics use the actual tool output.
+
+| Metric | Name before | Name after | Description before | Description after |
+| --- | ---: | ---: | ---: | ---: |
+| First definition | 14 | 14 | 0 | 2 |
+| Definition in top three | 15 | 15 | 0 | 5 |
+| File in top three | 15 | 15 | 4 | 8 |
+| Definition among candidates | 15 | 15 | 3 | 13 |
+| Median milliseconds, same-index replay | 51 | 47 | 81 | 102 |
+
+The original baseline medians were 64 and 86 ms. Across three upgraded runs, medians ranged from 46–51 ms for names and 102–127 ms for descriptions. Hit counts repeated. A second refresh changed zero files. This is a development set used to tune retrieval. It measures neither generalization nor coding accuracy.
+
+[GitNexus's query tool](https://github.com/abhigyanpatwari/GitNexus/blob/main/gitnexus/src/mcp/tools.ts) inspired the rank fusion. Ciro keeps exact lookups separate. Descriptions add up to 96 candidates selected from up to 8,192 full-text matches. The larger pool partly explains the recall gain. Reciprocal ranks combine the new ordering with the existing identifier and hashed-vector ordering. Only three excerpts reach the tool response. The five new hits were `slugify`, `QuerySet`, `BaseCommand`, `FileSystemStorage` and `URLResolver`.
+
+A separate local trial embedded 8,876 top-level Python definitions with Ollama `all-minilm:22m` (about 45 MB). Inputs included names, paths, docstrings and member names. MiniLM scored 3/15 in the top three. Combining its first 96 ranks with the first 96 hybrid results using equal weights and a reciprocal-rank constant of 10 scored 5/15 with different winners. This experiment excluded methods as standalone targets. Keep the default setup free of a second resident model.
+
+### Reference expansion and reranking, 16 December 2026
+
+Repeat the retrieval command above and then run the additional set, written before tuning the reranker. Both sets use the same Django checkout. The new set has 15 different target definitions.
+
+```sh
+.venv/bin/python -m scripts.benchmark_django --workspace "$DJANGO" --condition retrieval --fresh
+```
+
+The comparison used the previous hybrid implementation and the new one on the same index. We ran both versions twice in opposite order. Hit counts repeated. Times are the range of the two medians in milliseconds for descriptions.
+
+| Descriptions | First | Top three | File in top three | In candidates | Median ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original, previous | 2 | 5 | 8 | 13 | 91–114 |
+| Original, new | 2 | 8 | 10 | 15 | 200–210 |
+| Fresh, previous | 6 | 8 | 12 | 13 | 85–96 |
+| Fresh, new | 6 | 10 | 12 | 15 | 177 |
+
+Exact names retained 29/30 first and 30/30 in the top three. New top-three hits were `Paginator`, `BaseCache`, `MigrationExecutor`, `force_str` and `cached_property`. No earlier top-three definition dropped out. Four newly retrieved candidates remained below third place. Qwen was unloaded, so this measures navigation only.
+
+The reranker inspects distinct Python files from the first 48 hits. It caches up to 128 sets of references by path and digest. One batched query checks up to 256 targets, returning at most 128 matches. Up to 16 new definitions can enter the candidate pool. The first hit stays fixed, and the same three-excerpt limit applies. Reference expansion increases candidate counts, so the comparison measures the combined change. Treat both sets as development data going forward.
+
+1. Check another repository, measure the cost of parsing and isolate expansion from reranking. Investigate the 12 descriptions where the right definition remains below third place.
+2. Run matched Qwen trials with and without retrieval. Check answer correctness, citations, tests, edits, latency and peak memory on the 8 GB Air.
+3. Measure on-demand MCP tool and skill loading and failure feedback from hooks separately. Revisit project memory and learned pruning after the simpler approaches have been measured.
+
+### Compare harness changes on branch questions
+
+For a paired experiment, keep the source tree, index, model, case order, settings and call budget fixed. Warm up Ollama first. Run the same commands with the baseline and the candidate. Reverse their order on the second seed to reduce warm-up bias. Keep the JSON output for each run separate, outside the workspace.
+
+```sh
+.venv/bin/python -m scripts.benchmark_django --workspace "$DJANGO" --condition on --suite both --seed 17
+.venv/bin/python -m scripts.benchmark_django --workspace "$DJANGO" --condition on --suite both --seed 73
+```
+
+`--suite original` is the default. `--suite branches` selects four additional questions and `--suite both` runs all eight. An explicit seed sets the local sampling seed on every model call for the trial. Normal CLI and IDE sessions retain the provider defaults. Timing and sampled output can still vary.
+
+Score each answer against the requested behavior and the referenced lines. Record wrong explanations even if the runner marked the answer as `answered`. Separately flag a correct answer rejected by the evidence checker. The benchmark exit status reports execution failures, not a correctness score.
+
+- `django/utils/dateparse.py:67-78` distinguishes malformed strings from well-formatted impossible dates. Check the exception from the second date constructor.
+- `django/utils/http.py:198-209` handles a trimmed wildcard separately and filters invalid entries from a list.
+- `django/utils/timezone.py:167-184` supplies both defaults and rejects naive datetimes.
+- `django/core/files/storage/filesystem.py:195-198` handles overwriting with a length check and otherwise delegates to the parent implementation.
+
+### Check transfer to other functions
+
+Keep the comparison above fixed. After choosing a candidate, run this separate set with the same seed on both versions. If the baseline predates this suite, run the new benchmark script with the baseline agent on its import path.
+
+```sh
+.venv/bin/python -m scripts.benchmark_django --workspace "$DJANGO" --condition on --suite transfer --seed 101
+```
+
+- `django/utils/text.py:279-283` converts the sample name to `my_file.txt` and rejects `..` with `SuspiciousFileOperation`.
+- `django/utils/timezone.py:239-245` defaults to the current timezone and raises `ValueError` for an aware input.
+- `django/utils/http.py:138-145` calls `parse_http_date` and implicitly returns `None` on failure.
+- `django/utils/http.py:233-240` rejects an empty pattern. A leading dot matches the base domain and its subdomains.
+
+Record behavior and supporting citations separately. A test excerpt shows the expected behavior. Only a successful test run supplies execution evidence. Use new cases for independent validation once these questions have influenced development.
+
+The [archived factory](https://github.com/Tasarlasar/ai-coding-agent/tree/archive/pre-agentic-factory-20261214) contains the prior stage-specific tests, benchmark results and reports. Those results apply only to that version.

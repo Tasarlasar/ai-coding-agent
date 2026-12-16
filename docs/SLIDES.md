@@ -9,7 +9,7 @@ title: Build Your Own AI Coding Agent
 
 A bring-your-own-key coding agent for the terminal, in Python
 
-Project 1 submission
+Project 1 submission · Historical design before Ciro
 
 ---
 
@@ -25,7 +25,7 @@ Project 1 submission
 
 # Architecture
 
-![w:900](diagrams/architecture.png)
+![w:900](diagrams/architecture.svg)
 
 ---
 

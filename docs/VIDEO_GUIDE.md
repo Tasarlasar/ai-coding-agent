@@ -1,5 +1,7 @@
 # Project Explainer Video Guide
 
+> Historical material from the earlier agent. For Ciro, see the [project record](CIRO.md) and [current commands](USER_GUIDE.md).
+
 Target length: 9 minutes (budget 8 to 10). The video covers the project concept, system architecture, key implementation details and a working demonstration. Slides are in `docs/SLIDES.md` (Marp deck); the diagrams are in `docs/diagrams/`.
 
 | # | Time | Section | Show |

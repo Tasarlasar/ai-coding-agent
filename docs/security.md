@@ -1,4 +1,4 @@
-# Security notes
+# Ciro Security notes
 
 This is a local, single-user tool. The limits below are known and accepted.
 

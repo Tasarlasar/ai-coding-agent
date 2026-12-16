@@ -1,4 +1,6 @@
-# MCP Guide
+# Ciro MCP Guide
+
+This guide covers [explicit provider chat](USER_GUIDE.md#2-ask-the-cli-agent-to-do-a-task). The default local goal runner does not load these tools.
 
 The agent speaks the Model Context Protocol (MCP): external tool servers
 become first-class tools under the `mcp` permission category. Everything is
