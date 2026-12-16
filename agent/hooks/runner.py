@@ -26,13 +26,14 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from agent import secrets
 from agent.hooks.config import HookConfig
-from agent.hooks.events import MATCHLESS_EVENTS, PRE_EVENTS, build_payload, matches
+from agent.hooks.events import MATCHLESS_EVENTS, PRE_EVENTS, matches
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ log = logging.getLogger(__name__)
 #: `fire()` no-ops for every event while it is true.
 _writing_config = threading.Event()
 
-from agent.context import SNIPPET_CAP  # noqa: E402 — shared constant (design Part 3)
+from agent.context import SNIPPET_CAP
 
 STDOUT_CAP = 4000
 STDERR_FOR_REASON = 200
@@ -228,7 +229,7 @@ class HookRunner:
                 "decision": outcome,  # allow | block | error | snippet | skipped
                 "duration_ms": round(duration_s * 1000, 1),
             })
-        except Exception:  # noqa: BLE001 — observability must never break a hook
+        except Exception:
             log.debug("hook observer failed", exc_info=True)
 
     def _prompt_action(self, hook: HookConfig, payload: Mapping,

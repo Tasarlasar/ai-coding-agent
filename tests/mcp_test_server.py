@@ -97,7 +97,7 @@ class _HeaderRecorder:
                     if name.decode("latin-1").lower() == "authorization":
                         LAST_AUTH["value"] = value.decode("latin-1")
         except Exception:  # noqa: BLE001 — recording must never break serving
-            pass
+            LAST_AUTH.clear()
         await self.app(scope, receive, send)
 
 

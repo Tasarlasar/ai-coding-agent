@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-IMAGES = Path(os.environ.get("AIVAR_UI_IMAGES", ROOT / "docs" / "images"))
+IMAGES = Path(os.getenv("CIRO_UI_IMAGES") or os.getenv("AIVAR_UI_IMAGES") or ROOT / "docs" / "images")
 VENV = Path("/tmp/ui-venv")
 UNVERIFIED = ("editor interactions, terminal rendering, theme toggle, shortcuts, diff hunk buttons, "
               "graph rendering")
@@ -27,13 +27,13 @@ def ensure_playwright() -> str | None:
     try:
         if not py.exists():
             subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True, capture_output=True)
-        if subprocess.run([str(py), "-c", "import playwright"], capture_output=True).returncode != 0:
+        if subprocess.run([str(py), "-c", "import playwright"], capture_output=True, check=False).returncode != 0:
             subprocess.run([str(py), "-m", "pip", "install", "-q", "playwright"], check=True, capture_output=True)
         probe = ("from playwright.sync_api import sync_playwright\n"
                  "with sync_playwright() as p:\n    p.chromium.launch().close()\n")
-        if subprocess.run([str(py), "-c", probe], capture_output=True).returncode != 0:
+        if subprocess.run([str(py), "-c", probe], capture_output=True, check=False).returncode != 0:
             subprocess.run([str(VENV / "bin" / "playwright"), "install", "chromium"], check=True, capture_output=True)
-            if subprocess.run([str(py), "-c", probe], capture_output=True).returncode != 0:
+            if subprocess.run([str(py), "-c", probe], capture_output=True, check=False).returncode != 0:
                 return None
         return str(py)
     except (subprocess.CalledProcessError, OSError):
@@ -552,14 +552,15 @@ def main() -> int:
     try:
         url = None
         deadline = time.time() + 20
+        assert server.stdout is not None
         while time.time() < deadline and url is None:
             line = server.stdout.readline()
-            m = re.search(r"Agent IDE: (http://127\.0\.0\.1:\d+/\?t=\S+)", line)
+            m = re.search(r"Ciro IDE: (http://127\.0\.0\.1:\d+/\?t=\S+)", line)
             url = m.group(1) if m else None
         if url is None:
             print("FAIL: the server did not print its URL")
             return 1
-        return subprocess.run([py, "-c", CHILD, url, str(IMAGES), str(ws)]).returncode
+        return subprocess.run([py, "-c", CHILD, url, str(IMAGES), str(ws)], check=False).returncode
     finally:
         server.terminate()
         try:

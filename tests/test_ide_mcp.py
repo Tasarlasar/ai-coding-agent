@@ -1,15 +1,11 @@
 """msh-009: IDE MCP routes, status, toggle, confirm, and close order."""
 from __future__ import annotations
 
-import asyncio
 import sys
-import time
 from pathlib import Path
 
-import pytest
-
 from agent.mcp.config import save_mcp_server
-from tests.ide_helpers import run, running, connect, until, is_event, event_types
+from tests.ide_helpers import connect, is_event, run, running, until
 
 SERVER = Path(__file__).parent / "mcp_test_server.py"
 
@@ -85,7 +81,7 @@ def test_confirm_declined_when_no_answer(tmp_path, monkeypatch):
         root = tmp_path / "ws"
         (root / ".agent").mkdir(exist_ok=True)
         save_mcp_server(root, "test", server_entry())
-        async with running(tmp_path, permission_timeout_s=0.5) as (srv, s, base):
+        async with running(tmp_path, permission_timeout_s=0.5) as (_srv, s, base):
             async with s.post(base + "/api/mcp/confirm", headers=hdr(base), json={"name": "test"}) as r:
                 assert r.status == 200
                 d = await r.json()
@@ -99,9 +95,11 @@ def test_confirm_declined_when_no_answer(tmp_path, monkeypatch):
 
 def test_retry_unknown_server_404(tmp_path):
     async def go():
-        async with running(tmp_path) as (srv, s, base):
-            async with s.post(base + "/api/mcp/retry", headers=hdr(base), json={"name": "nope"}) as r:
-                assert r.status == 404
+        async with (
+            running(tmp_path) as (_srv, s, base),
+            s.post(base + "/api/mcp/retry", headers=hdr(base), json={"name": "nope"}) as r,
+        ):
+            assert r.status == 404
     run(go())
 
 
@@ -114,7 +112,7 @@ def test_mcp_status_changed_event_published(tmp_path, monkeypatch):
         root = tmp_path / "ws"
         (root / ".agent").mkdir(exist_ok=True)
         save_mcp_server(root, "off", {**server_entry(), "enabled": False})
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             # enabling the server from the route triggers a status event
             ws = await connect(s, base)
             async with s.post(base + "/api/mcp/toggle", headers=hdr(base), json={"name": "off", "enabled": True}) as r:

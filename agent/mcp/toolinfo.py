@@ -19,7 +19,7 @@ class MCPToolInfo:
     input_schema: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_sdk_tool(cls, tool: Any) -> "MCPToolInfo":
+    def from_sdk_tool(cls, tool: Any) -> MCPToolInfo:
         """Build from an `mcp.types.Tool` instance (never exposes SDK types)."""
         return cls(
             name=tool.name,

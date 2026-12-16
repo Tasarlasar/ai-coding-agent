@@ -331,9 +331,9 @@ async function boot() {
   try {
     store.set({ workspace: await api.workspace() });
   } catch (e) { toast(e.message, 'error'); }
-  const wsName = store.get().workspace.name || 'Agent IDE';
+  const wsName = store.get().workspace.name || 'Ciro IDE';
   $('#ws-name').textContent = wsName;
-  document.title = `${wsName} · Agent IDE`;
+  document.title = `${wsName} · Ciro IDE`;
   setStatus('ws', { icon: 'remote', text: wsName, title: 'Workspace' });
   persist = createPersist(localStorage, wsName);
   commands.setRecent(persist.get('recent', []), (ids) => persist.set('recent', ids));

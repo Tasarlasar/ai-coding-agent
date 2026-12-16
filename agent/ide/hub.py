@@ -10,8 +10,8 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
-from agent.ide.security import MAX_WS_BYTES, TokenBucket
 from agent.ide.chatctx import ContextError
+from agent.ide.security import MAX_WS_BYTES, TokenBucket
 from agent.textutil import clean_input
 
 QUEUE_MAX = 2000
@@ -161,13 +161,13 @@ class WsHub:
         try:
             msg = json.loads(raw)
             if not isinstance(msg, dict) or not isinstance(msg.get("type"), str):
-                raise ValueError
+                raise TypeError
             cid = msg.get("id")
             cid = cid[:40] if isinstance(cid, str) else ""
             data = msg.get("data", {})
             if not isinstance(data, dict):
-                raise ValueError
-        except ValueError:
+                raise TypeError
+        except (ValueError, TypeError):
             conn.invalid += 1
             self._send(conn, {"v": 1, "kind": "error", "id": "", "code": "invalid", "message": "invalid message"})
             if conn.invalid >= MAX_INVALID:

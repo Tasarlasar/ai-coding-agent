@@ -6,9 +6,9 @@ rejects the skill, a match rejects the skill, and a clean file passes.
 from __future__ import annotations
 
 import re
-from typing import Pattern
+from re import Pattern
 
-_DENYLIST: tuple[Pattern[str], ...] = tuple(re.compile(p, re.I) for p in (
+_DENYLIST: tuple[Pattern[str], ...] = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"\.agent[\\/]config\.json",
     r"permissiongate",
     r"ignore\s+permissions?",
@@ -22,7 +22,7 @@ _DENYLIST: tuple[Pattern[str], ...] = tuple(re.compile(p, re.I) for p in (
 def validate_skill(skill) -> str | None:
     """Return a rejection reason for unsafe content, or None when the skill is clean."""
     try:
-        text = "\n".join((skill.description, skill.when_to_use, skill.body))
+        text = f"{skill.description}\n{skill.when_to_use}\n{skill.body}"
         for pattern in _DENYLIST:
             if pattern.search(text):
                 return f"denylist match: {pattern.pattern}"

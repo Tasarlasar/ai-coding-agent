@@ -4,8 +4,8 @@ import time
 
 import pytest
 
-from agent.workspace import Workspace
 from agent.tools import ToolContext, build_tools, is_agent_dir_path, validate_args
+from agent.workspace import Workspace
 
 TOOLS = build_tools()
 
@@ -324,7 +324,9 @@ def test_search_skips_symlinked_outside_file(ctx, escape_setup):
     r = run(ctx, "search", pattern="needle")
     assert r.content == "inside.txt:1: needle inside"
 def test_write_and_edit_are_atomic_and_keep_mode(tmp_path):
-    import os, stat
+    import os
+    import stat
+
     from agent.tools import atomic_write_bytes
     f = tmp_path / "a.txt"
     f.write_text("old")

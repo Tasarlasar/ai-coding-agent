@@ -93,7 +93,7 @@ class OllamaProvider:
                 fn = item["function"]
                 args = fn["arguments"]
                 if not isinstance(fn["name"], str) or not isinstance(args, dict):
-                    raise ValueError
+                    raise TypeError
                 # Some local tool calls double-escape an entire Python module.
                 # Normalize before permissions, hooks and history see the proposal.
                 source = args.get("content")

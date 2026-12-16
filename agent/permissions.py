@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from agent.config import CATEGORIES, Settings
 from agent.tools import Tool
 from agent.workspace import Workspace, WorkspaceError
 
-__all__ = ["CATEGORIES", "resolve_mode", "PermissionGate"]
+__all__ = ["CATEGORIES", "PermissionGate", "resolve_mode"]
 
 _PATH_TOOLS = {"read_file", "write_file", "edit_file", "list_dir", "search"}
 

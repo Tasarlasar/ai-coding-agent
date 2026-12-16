@@ -1,10 +1,9 @@
 """Review modes (supervised / auto) for chat and factory writes, and what reject means for factory writes."""
-import asyncio
 import json
-import shutil
-import subprocess
 import threading
+
 import pytest
+
 from agent.ide.changes import ChangeStore
 from agent.ide.files import FileError, FileService
 from agent.providers import Response, ToolCall
@@ -12,6 +11,8 @@ from agent.providers.fake import FakeProvider
 from agent.tools import ToolContext, build_tools
 from agent.workspace import Workspace
 from tests.ide_helpers import connect, is_event, run, running, send, until
+
+
 def call(i, name, **a):
     return ToolCall(f"c{i}", name, a, json.dumps(a))
 @pytest.fixture
@@ -163,7 +164,7 @@ def test_chat_mode_decides_pending_or_applied(tmp_path):
     assert [(c["mode"], c["status"]) for c in auto] == [("auto", "applied")]
 def test_bad_review_mode_is_rejected_over_the_socket(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             ws = await connect(s, base)
             await send(ws, "chat.send", {"text": "x", "review_mode": "yolo"}, "a")
             assert (await until(ws, lambda f: f.get("id") == "a"))[-1]["code"] == "invalid"

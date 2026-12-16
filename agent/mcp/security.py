@@ -21,9 +21,9 @@ _CONTROLS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 # Prompt-injection patterns (design Part 1, "Security").
 _INJECTION_PATTERNS = [
     re.compile(r"<\s*(?:SYSTEM|system)\s*>"),
-    re.compile(r"ignore\s+(?:previous|prior|above)\s+instructions", re.I),
-    re.compile(r"you\s+are\s+now\s+(?:a|an|the)\s+\w+", re.I),
-    re.compile(r"\[\s*(?:INST|SYS|SYSTEM)\s*\]", re.I),
+    re.compile(r"ignore\s+(?:previous|prior|above)\s+instructions", re.IGNORECASE),
+    re.compile(r"you\s+are\s+now\s+(?:a|an|the)\s+\w+", re.IGNORECASE),
+    re.compile(r"\[\s*(?:INST|SYS|SYSTEM)\s*\]", re.IGNORECASE),
     re.compile(r"<\|(?:im_start|im_end)\|>"),
 ]
 
@@ -53,5 +53,5 @@ def scrub_mcp_result(text: str, server_name: str) -> str:
         try:
             log.debug("mcp: scrubber failed for server '%s'; returning raw text", server_name)
         except Exception:  # noqa: BLE001
-            pass
+            return text
         return text

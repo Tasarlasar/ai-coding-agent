@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from agent.skills import SkillRegistry, build_index, build_index_line
 from agent.skills.loader import Skill
 

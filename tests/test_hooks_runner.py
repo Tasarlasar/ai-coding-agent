@@ -1,22 +1,15 @@
 """msh-015: HookRunner — exit semantics, force-ask, fail-open, budgets, reentrancy, env."""
 from __future__ import annotations
 
-import json
-import os
-import signal
 import subprocess
 import sys
-import threading
 import time
-from pathlib import Path
-
-import pytest
 
 from agent.hooks import HookConfig, HookRunner, writing_config
 
 
 def shell_hook(hid, event="pre_tool_use", match="", command=("/bin/echo",), **kw):
-    fields = dict(snippet="", cwd=None, timeout_s=5.0, env={}, priority=0, enabled=True)
+    fields = {"snippet": "", "cwd": None, "timeout_s": 5.0, "env": {}, "priority": 0, "enabled": True}
     fields.update(kw)
     return HookConfig(id=hid, event=event, match=match, action="shell", command=command,
                       source="workspace", **fields)
@@ -202,9 +195,7 @@ def test_save_mcp_server_suppresses_hooks(tmp_path, monkeypatch):
 
     def spy_fire(*a, **kw):
         calls.append(a)
-        return None
     from agent.mcp.config import save_mcp_server
-    r = runner(tmp_path, [shell_hook("guard", command=sh(0))])
     monkeypatch.setattr(HookRunner, "fire", spy_fire)
     save_mcp_server(tmp_path, "srv", {"transport": "http", "url": "http://127.0.0.1:9/mcp"})
     assert calls == []
@@ -240,7 +231,6 @@ def test_close_clears_pending(tmp_path):
 
 
 def test_payload_json_on_stdin(tmp_path):
-    captured = {}
 
     def hook_script():
         script = ("import json,sys;"

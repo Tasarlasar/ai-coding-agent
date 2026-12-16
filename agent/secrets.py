@@ -1,7 +1,7 @@
 """One definition of "secret" shared by the shell env filter and the scrubbers."""
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 _SUFFIXES = (
     "_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "_SECRET_ACCESS_KEY",

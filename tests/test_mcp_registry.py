@@ -10,7 +10,7 @@ import pytest
 
 import agent.mcp.registry as registry_mod
 from agent import config
-from agent.mcp import MCPServerConfig, MCPRegistry
+from agent.mcp import MCPRegistry, MCPServerConfig
 from agent.tools import ToolContext, ToolResult
 from agent.workspace import Workspace
 

@@ -48,9 +48,11 @@ def test_binds_loopback_only_and_requires_auth(tmp_path):
                 assert r.status == 200
                 assert (await r.json())["name"] == "ws"
             # the cookie is not accepted as a query parameter
-            async with aiohttp.ClientSession() as bare:
-                async with bare.get(f"{base}/api/workspace?agent_ide={server.config.session_secret}") as r:
-                    assert r.status == 401
+            async with (
+                aiohttp.ClientSession() as bare,
+                bare.get(f"{base}/api/workspace?agent_ide={server.config.session_secret}") as r,
+            ):
+                assert r.status == 401
     run(go())
 
 
@@ -64,7 +66,7 @@ def test_non_loopback_connection_refused(tmp_path):
         pytest.skip("no non-loopback interface address on this host")
 
     async def go():
-        async with running(tmp_path) as (server, session, base):
+        async with running(tmp_path) as (server, _session, _base):
             with pytest.raises(OSError):
                 socket.create_connection((other, server.port), timeout=2).close()
     run(go())
@@ -100,9 +102,11 @@ def test_same_length_wrong_token_and_throttle(tmp_path):
             async with session.get(f"{base}/?t={wrong}") as r:
                 assert r.status == 429 and "Retry-After" in r.headers
             # valid cookies and the valid launch token are never throttled
-            async with aiohttp.ClientSession() as bare:
-                async with bare.get(f"{base}/api/workspace", headers={"Cookie": f"agent_ide={server.config.session_secret}"}) as r:
-                    assert r.status == 200
+            async with (
+                aiohttp.ClientSession() as bare,
+                bare.get(f"{base}/api/workspace", headers={"Cookie": f"agent_ide={server.config.session_secret}"}) as r,
+            ):
+                assert r.status == 200
     run(go())
 
 
@@ -110,12 +114,14 @@ def test_launch_token_expires_after_30_seconds_and_binds_first_peer(tmp_path):
     clock = Clock()
 
     async def exchange(base, token):
-        async with aiohttp.ClientSession() as fresh:  # no cookie yet, like a restored tab
-            async with fresh.get(f"{base}/?t={token}", allow_redirects=False) as r:
-                return r.status
+        async with (
+            aiohttp.ClientSession() as fresh,  # no cookie yet, like a restored tab
+            fresh.get(f"{base}/?t={token}", allow_redirects=False) as r,
+        ):
+            return r.status
 
     async def go():
-        async with running(tmp_path, authed=False, clock=clock) as (server, session, base):
+        async with running(tmp_path, authed=False, clock=clock) as (server, _session, base):
             token = server.config.token
             assert await exchange(base, token) == 302
             clock.t += 5
@@ -154,7 +160,7 @@ def test_security_headers_on_every_response(tmp_path):
 
 def test_body_size_limits(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, session, base):
+        async with running(tmp_path) as (_server, session, base):
             h = {"Origin": base}
             big = b"x" * 70_000
             async with session.post(base + "/api/settings/api_key", data=big, headers=h) as r:
@@ -205,9 +211,11 @@ def test_wrong_cookies_are_throttled_but_do_not_block_the_launch_link(tmp_path):
             async with session.get(f"{base}/?t={server.config.token}", headers=stale, allow_redirects=False) as r:
                 assert r.status == 302
             clock.t += security.FAIL_WINDOW_S + 1
-            async with aiohttp.ClientSession() as bare:
-                async with bare.get(base + "/api/workspace", headers=stale) as r:
-                    assert r.status == 401
+            async with (
+                aiohttp.ClientSession() as bare,
+                bare.get(base + "/api/workspace", headers=stale) as r,
+            ):
+                assert r.status == 401
     run(go())
 def test_auth_state_counts_per_kind_with_a_fake_clock():
     clock = Clock()

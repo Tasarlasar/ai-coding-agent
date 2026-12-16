@@ -65,13 +65,13 @@ def test_no_inline_scripts_or_handlers():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_js_syntax_with_node():
     for f in JS_FILES:
-        r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+        r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True, check=False)
         assert r.returncode == 0, (f.name, r.stderr)
 
 
 def test_index_and_assets_served_with_csp(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             for path, ctype in (("/", "text/html"), ("/static/js/main.js", "javascript"), ("/static/css/app.css", "text/css"), ("/static/css/tokens-dark.css", "text/css"),
                                 ("/static/js/shell/layout.js", "javascript"),
                                 ("/static/vendor/monaco/vs/loader.js", "javascript")):

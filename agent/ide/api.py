@@ -8,21 +8,22 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from agent.ide import activity, runs, search as searching
-from agent.ide.git import GitService, check_python
+from agent.hooks import HookRunner, load_hooks
+from agent.ide import activity, runs
+from agent.ide import search as searching
 from agent.ide.changes import ChangeStore
 from agent.ide.chat import ChatSession, PermissionBroker
 from agent.ide.factory_bridge import FactoryService
+from agent.ide.files import FileError, FileService
+from agent.ide.git import GitService, check_python
 from agent.ide.hub import WsHub
+from agent.ide.security import MAX_FILE_BODY, read_json
 from agent.ide.settings_api import SettingsService
 from agent.ide.terminal import TerminalManager
-from agent.ide.files import FileError, FileService
-from agent.ide.security import read_json, MAX_FILE_BODY
 from agent.ide.watcher import Watcher
 from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.mcp.config import record_mcp_confirmed, set_mcp_enabled
 from agent.skills import SkillRegistry
-from agent.hooks import HookRunner, load_hooks
 
 if TYPE_CHECKING:  # pragma: no cover
     from agent.ide.app import IdeServer
@@ -39,7 +40,7 @@ def error(status: int, code: str, message: str = "") -> web.Response:
 class Services:
     """Holds the services of one server; later slices attach files, chat, factory and so on."""
 
-    def __init__(self, server: "IdeServer") -> None:
+    def __init__(self, server: IdeServer) -> None:
         self.server = server
         self.loop: asyncio.AbstractEventLoop | None = None
         cfg = server.config
@@ -137,7 +138,6 @@ class Services:
             # close the registry BEFORE deny_all so pending prompts resolve,
             # then the stdio subprocesses die
             await loop.run_in_executor(None, self.mcp.close)
-            self.mcp = None
         self.broker.deny_all()
         self.chat.stop()
         await loop.run_in_executor(None, self.terminals_close_all)
@@ -167,7 +167,7 @@ def _int(value: str | None, default: int, lo: int, hi: int) -> int:
     return n
 
 
-def register(app: web.Application, server: "IdeServer") -> None:
+def register(app: web.Application, server: IdeServer) -> None:
     """Add every route to the application."""
     from agent.ide.app import STATIC_DIR
 
@@ -366,7 +366,6 @@ def register(app: web.Application, server: "IdeServer") -> None:
         name = body.get("name")
         if not isinstance(name, str) or svc.mcp.config(name) is None:
             raise FileError(404, "not_found", f"no configured MCP server named {name!r}")
-        cfg_row = next((r for r in svc.mcp.status() if r["name"] == name), None)
         cmd = " ".join(getattr(svc.mcp.config(name), "command", ()) or ())
         prompt = (f"First launch of MCP stdio server '{name}': subprocess `{cmd or '(unknown)'}`. "
                   f"Allow? [mcp-setup]")

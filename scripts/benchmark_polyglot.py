@@ -1,4 +1,4 @@
-"""Aivar's first submission and separate test-feedback evaluation on Polyglot Python."""
+"""Ciro's first submission and separate test-feedback evaluation on Polyglot Python."""
 from __future__ import annotations
 
 import argparse

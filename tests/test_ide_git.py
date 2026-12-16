@@ -1,9 +1,12 @@
 """Source control endpoints on a temp repo: status, stage, diff, commit, discard, path safety, and the Python syntax check."""
 import shutil
 import subprocess
+
 import pytest
+
 from agent.ide.git import GitService, check_python
 from tests.ide_helpers import run, running
+
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 ID = {"GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com"}
 def hdr(base):
@@ -31,7 +34,7 @@ def identity(monkeypatch):
 def test_status_stage_diff_commit_branch(tmp_path):
     async def go():
         root = repo(tmp_path)
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             (root / "a.txt").write_text("one\ntwo\n")
             (root / "new.txt").write_text("n\n")
             (root / "b.txt").unlink()
@@ -66,7 +69,7 @@ def test_status_stage_diff_commit_branch(tmp_path):
 def test_commit_validation_and_identity(tmp_path, monkeypatch):
     async def go():
         root = repo(tmp_path)
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             (root / "a.txt").write_text("x\n")
             await post(s, base, "/api/git/stage", paths=["a.txt"])
             for bad in ("", "   ", None, 5, "x" * 5001, "a\0b"):
@@ -85,7 +88,7 @@ def test_commit_validation_and_identity(tmp_path, monkeypatch):
 def test_discard_needs_confirm_and_untracked_clean(tmp_path):
     async def go():
         root = repo(tmp_path)
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             (root / "a.txt").write_text("changed\n")
             (root / "tmp.txt").write_text("u\n")
             (root / "dir").mkdir(); (root / "dir" / "f.txt").write_text("u\n")
@@ -105,7 +108,7 @@ def test_hostile_paths(tmp_path):
         root = repo(tmp_path)
         outside = tmp_path / "outside.txt"
         outside.write_text("secret")
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             for name in ("-rf", "--force", "-A", "a b;touch pwn", "$(touch pwn)", "`touch pwn`", "x|y&z", "*", ":(top)a.txt", "'q'"):
                 (root / name).write_text("data\n")
                 st, d = await post(s, base, "/api/git/stage", paths=[name])
@@ -140,9 +143,9 @@ def test_symlink_escape_refused(tmp_path):
         (tmp_path / "out").mkdir()
         (tmp_path / "out" / "f.txt").write_text("x")
         (root / "link").symlink_to(tmp_path / "out")
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             for p in ("link/f.txt", "link"):
-                st, d = await post(s, base, "/api/git/stage", paths=[p])
+                st, _d = await post(s, base, "/api/git/stage", paths=[p])
                 assert st == 400, p
     run(go())
 def test_binary_and_large_diff(tmp_path):
@@ -150,7 +153,7 @@ def test_binary_and_large_diff(tmp_path):
         root = repo(tmp_path)
         (root / "bin.dat").write_bytes(b"\0\1\2")
         (root / "big.txt").write_text("x" * 2_100_000)
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             st, d = await get(s, base, "/api/git/diff?path=bin.dat")
             assert d["binary"] is True
             st, d = await get(s, base, "/api/git/diff?path=big.txt")
@@ -158,7 +161,7 @@ def test_binary_and_large_diff(tmp_path):
     run(go())
 def test_not_a_repo_and_nested_workspace(tmp_path):
     async def go():
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             st, d = await get(s, base, "/api/git/status")
             assert st == 200 and d["repo"] is False
             for ep, body in (("stage", {"paths": ["a"]}), ("commit", {"message": "m"}), ("unstage", {"paths": ["a"]})):
@@ -180,21 +183,21 @@ def test_unborn_repo_and_detached_head(tmp_path):
         root.mkdir()
         g(root, "init", "-q", "-b", "trunk")
         (root / "f.txt").write_text("x\n")
-        async with running(tmp_path) as (srv, s, base):
-            st, d = await get(s, base, "/api/git/status")
+        async with running(tmp_path) as (_srv, s, base):
+            _st, d = await get(s, base, "/api/git/status")
             assert d["branch"] == "trunk"
             await post(s, base, "/api/git/stage", paths=["f.txt"])
             assert (await post(s, base, "/api/git/unstage", paths=["f.txt"]))[0] == 200
             await post(s, base, "/api/git/stage", paths=["f.txt"])
             assert (await post(s, base, "/api/git/commit", message="first"))[0] == 200
             g(root, "checkout", "-q", "--detach")
-            st, d = await get(s, base, "/api/git/branch")
+            _st, d = await get(s, base, "/api/git/branch")
             assert d["detached"] and len(d["branch"]) >= 7
     run(go())
 def test_endpoints_need_auth_and_origin(tmp_path):
     async def go():
         repo(tmp_path)
-        async with running(tmp_path, authed=False) as (srv, s, base):
+        async with running(tmp_path, authed=False) as (_srv, s, base):
             for path in ("/api/git/status", "/api/git/branch", "/api/git/diff?path=a.txt"):
                 async with s.get(base + path) as r:
                     assert r.status == 401
@@ -203,9 +206,11 @@ def test_endpoints_need_auth_and_origin(tmp_path):
                     assert r.status == 401
             async with s.post(base + "/api/check/python", json={"text": "x"}, headers=hdr(base)) as r:
                 assert r.status == 401
-        async with running(tmp_path) as (srv, s, base):
-            async with s.post(base + "/api/git/stage", json={"paths": ["a.txt"]}, headers={"Origin": "http://evil.example"}) as r:
-                assert r.status == 403
+        async with (
+            running(tmp_path) as (_srv, s, base),
+            s.post(base + "/api/git/stage", json={"paths": ["a.txt"]}, headers={"Origin": "http://evil.example"}) as r,
+        ):
+            assert r.status == 403
     run(go())
 def test_check_python_endpoint_and_function(tmp_path):
     assert check_python("x = 1\n") == {"problems": []}
@@ -219,7 +224,7 @@ def test_check_python_endpoint_and_function(tmp_path):
     check_python(f"open({str(sentinel)!r}, 'w')\n")
     assert not sentinel.exists()
     async def go():
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             st, d = await post(s, base, "/api/check/python", text="x = (\n")
             assert st == 200 and d["problems"][0]["severity"] == "error"
             assert (await post(s, base, "/api/check/python", text=5))[0] == 400

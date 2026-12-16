@@ -48,7 +48,7 @@ class FactoryService:
     def _run(self, runner, idea):
         try:
             runner.run(idea)
-        except Exception:
+        except Exception:  # noqa: BLE001 — never leak worker exceptions to the browser
             runner.bus.publish("error", message="Could not finish local run.")
             runner.bus.publish("run_finished", outcome="internal_error")
         finally:

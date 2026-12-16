@@ -2,7 +2,8 @@ import pytest
 
 litellm = pytest.importorskip("litellm")
 
-from agent.providers.litellm_provider import LiteLLMProvider, map_exception  # noqa: E402
+from agent.providers import ProviderError
+from agent.providers.litellm_provider import LiteLLMProvider, map_exception
 
 
 def _exc(cls, *a):
@@ -30,10 +31,10 @@ def test_empty_tools_not_forwarded(monkeypatch):
         seen.update(kw)
         raise RuntimeError("stop")
     monkeypatch.setattr(litellm, "completion", fake_completion)
-    with pytest.raises(Exception):
+    with pytest.raises(ProviderError):
         LiteLLMProvider("m", "k").complete([], [])
     assert "tools" not in seen
-    with pytest.raises(Exception):
+    with pytest.raises(ProviderError):
         LiteLLMProvider("m", "k").complete([], [{"type": "function"}])
     assert "tools" in seen
 
@@ -42,7 +43,7 @@ def test_provider_error_scrubs_env_key(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-supersecretvalue")
     monkeypatch.setattr(litellm, "completion",
                         lambda **kw: (_ for _ in ()).throw(RuntimeError("sk-supersecretvalue")))
-    with pytest.raises(Exception) as ei:
+    with pytest.raises(ProviderError) as ei:
         LiteLLMProvider("m", None).complete([], [])
     assert "sk-supersecretvalue" not in str(ei.value)
 

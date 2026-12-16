@@ -50,7 +50,7 @@ class PtySession:
         self._lock = threading.Lock()
 
     @classmethod
-    def open(cls, root, cols: int, rows: int) -> "PtySession":
+    def open(cls, root, cols: int, rows: int) -> PtySession:
         """Start the shell as a session leader with the PTY as controlling terminal."""
         import fcntl
         import struct

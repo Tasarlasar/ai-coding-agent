@@ -1,1 +1,1 @@
-"""Personal AI coding agent."""
+"""Ciro, a local coding agent."""

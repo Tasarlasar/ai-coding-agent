@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from aiohttp import web
 
 from agent.ide import api
-from agent.ide.security import AuthState, build_middlewares, new_secret, MAX_FILE_BODY
+from agent.ide.security import MAX_FILE_BODY, AuthState, build_middlewares, new_secret
 from agent.workspace import Workspace
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"

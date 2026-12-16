@@ -1,11 +1,13 @@
 """Find in files and the quick open file index. Read-only, confined to the workspace."""
 from __future__ import annotations
+
 import fnmatch
 import os
 import re
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
+
 from agent.ide.files import BINARY_SNIFF, HIDDEN_DEFAULT, FileError
 from agent.workspace import Workspace
 

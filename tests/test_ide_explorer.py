@@ -1,6 +1,8 @@
 """Explorer endpoints: rename/move, delete, create and change polling stay inside the workspace."""
 import os
+
 import pytest
+
 from tests.ide_helpers import run, running
 
 
@@ -16,7 +18,7 @@ def test_rename_move_and_refusals(tmp_path):
     (ws / "taken.txt").write_text("t")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = hdr(base)
             async with s.post(base + "/api/fs/rename", json={"from": "a/f.txt", "to": "dest/f.txt"}, headers=h) as r:
                 assert r.status == 200 and (await r.json())["path"] == "dest/f.txt"
@@ -46,9 +48,11 @@ def test_rename_traversal_and_symlink_escape(tmp_path, src, dst):
     os.symlink(outside, ws / "link_out")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
-            async with s.post(base + "/api/fs/rename", json={"from": src, "to": dst}, headers=hdr(base)) as r:
-                assert r.status in (400, 403)
+        async with (
+            running(tmp_path) as (_server, s, base),
+            s.post(base + "/api/fs/rename", json={"from": src, "to": dst}, headers=hdr(base)) as r,
+        ):
+            assert r.status in (400, 403)
     run(go())
     assert (outside / "secret.txt").read_text() == "secret" and not (outside / "x.txt").exists()
     assert (ws / "a.txt").exists() and not (tmp_path / "x.txt").exists()
@@ -62,7 +66,7 @@ def test_protected_dirs_refuse_create_rename_delete_both_ways(tmp_path):
     (ws / "ok.txt").write_text("o")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = hdr(base)
             for body in ({"from": ".factory/state.md", "to": "moved.md"}, {"from": "ok.txt", "to": ".factory/ok.txt"},
                          {"from": "ok.txt", "to": ".agent/ok.txt"}, {"from": ".factory", "to": "f2"}):
@@ -87,7 +91,7 @@ def test_mkdir_and_delete_traversal(tmp_path):
     os.symlink(outside, ws / "link_out")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = hdr(base)
             for path in ("../newdir", "x/../../newdir", "link_out/newdir", "/abs"):
                 async with s.post(base + "/api/fs/create", json={"path": path, "kind": "dir"}, headers=h) as r:
@@ -108,7 +112,7 @@ def test_mutations_need_origin_and_token(tmp_path):
     (tmp_path / "ws").mkdir()
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             calls = [("post", "/api/fs/create", {"json": {"path": "n", "kind": "file"}}),
                      ("post", "/api/fs/rename", {"json": {"from": "n", "to": "m"}}),
                      ("delete", "/api/fs", {"params": {"path": "n"}})]
@@ -117,7 +121,7 @@ def test_mutations_need_origin_and_token(tmp_path):
                     assert r.status == 403, url
                 async with getattr(s, method)(base + url, **kw) as r:   # no Origin header at all
                     assert r.status in (400, 403), url
-        async with running(tmp_path, authed=False) as (server, s, base):
+        async with running(tmp_path, authed=False) as (_server, s, base):
             for method, url, kw in calls + [("get", "/api/fs/changed", {})]:
                 async with getattr(s, method)(base + url, headers=hdr(base), **kw) as r:
                     assert r.status == 401, url
@@ -134,7 +138,7 @@ def test_changed_polling_reports_only_changed_dirs_and_validates(tmp_path):
     os.symlink(outside, ws / "link_out")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             async def poll(since, dirs):
                 async with s.get(base + "/api/fs/changed", params={"since": str(since), "dirs": dirs}) as r:
                     return r.status, await r.json()
@@ -149,9 +153,9 @@ def test_changed_polling_reports_only_changed_dirs_and_validates(tmp_path):
             st, gone = await poll(third["token"], "b")
             assert st == 200 and gone["changed"] == ["b"]
             for bad, status in (("../outside", 403), ("link_out", 403), ("/etc", 400), ("a/../../outside", 403)):
-                st, body = await poll(0, bad)
+                st, _body = await poll(0, bad)
                 assert st == status, bad
-            st, body = await poll(0, ",".join(f"d{i}" for i in range(51)))
+            st, _body = await poll(0, ",".join(f"d{i}" for i in range(51)))
             assert st == 400
             async with s.get(base + "/api/fs/changed", params={"since": "abc"}) as r:
                 assert r.status == 400

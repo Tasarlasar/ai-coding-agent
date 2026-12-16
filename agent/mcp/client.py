@@ -22,10 +22,11 @@ import os
 import threading
 import time
 from collections import deque
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from agent import secrets as secrets_mod
 from agent.mcp.config import MCPServerConfig, resolve_env_value
@@ -36,9 +37,13 @@ log = logging.getLogger(__name__)
 
 try:  # the official SDK; the seam below is the only place it is touched
     from mcp import ClientSession
-    from mcp.client.stdio import StdioServerParameters, get_default_environment, stdio_client
+    from mcp.client.stdio import (
+        StdioServerParameters,
+        get_default_environment,
+        stdio_client,
+    )
     _SDK_AVAILABLE = True
-except Exception:  # pragma: no cover - depends on the environment
+except ImportError:  # pragma: no cover - depends on the environment
     _SDK_AVAILABLE = False
 
 _TEARDOWN_GRACE_S = 1.0
@@ -74,7 +79,7 @@ class MCPClient:
         self._spawned = threading.Event()
         self._tools: list[MCPToolInfo] | None = None
         self._supervisor_error: BaseException | None = None
-        self._call_times: "deque[float]" = deque()
+        self._call_times: deque[float] = deque()
         self._http_client: Any = None  # httpx.AsyncClient, owned by _open_transport
 
     # ---- lifecycle ---------------------------------------------------------
@@ -95,10 +100,11 @@ class MCPClient:
         finally:
             try:
                 self._loop.close()
-            except Exception:  # noqa: BLE001 — best-effort cleanup
-                pass
+            except RuntimeError:
+                log.debug("MCP event loop already closing")
 
     def _spawn_supervisor(self) -> None:
+        assert self._loop is not None
         self._supervisor_task = self._loop.create_task(self._supervisor())
 
     def connect(self) -> None:
@@ -214,21 +220,25 @@ class MCPClient:
 
     async def _supervisor(self) -> None:
         try:
-            async with self._open_transport() as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    self._session = session
-                    self._ready.set()
-                    while True:
-                        op = await self._ops.get()
-                        if op is None:  # shutdown sentinel
-                            break
-                        method, args, fut = op
-                        try:
-                            res = await getattr(session, method)(**args)
-                            fut.set_result(res)
-                        except Exception as exc:  # noqa: BLE001 — surfaced via future
-                            fut.set_exception(exc)
+            async with (
+                self._open_transport() as (read, write),
+                ClientSession(read, write) as session,
+            ):
+                await session.initialize()
+                ops = self._ops
+                assert ops is not None
+                self._session = session
+                self._ready.set()
+                while True:
+                    op = await ops.get()
+                    if op is None:  # shutdown sentinel
+                        break
+                    method, args, fut = op
+                    try:
+                        res = await getattr(session, method)(**args)
+                        fut.set_result(res)
+                    except Exception as exc:  # noqa: BLE001 — surfaced via future
+                        fut.set_exception(exc)
         except asyncio.CancelledError:
             raise
         except BaseException as exc:  # noqa: BLE001 — recorded for connect()
@@ -254,8 +264,8 @@ class MCPClient:
         else:
             # streamable-HTTP: the SDK's transport takes no headers kwarg, so
             # resolved headers ride in on a pre-configured httpx client
-            from mcp.client.streamable_http import streamable_http_client
             import httpx
+            from mcp.client.streamable_http import streamable_http_client
             headers = {}
             for key, template in self.cfg.headers.items():
                 value = resolve_env_value(template, self.env)
@@ -273,7 +283,7 @@ class MCPClient:
             finally:
                 try:
                     await self._http_client.aclose()
-                except Exception:  # noqa: BLE001 — bounded leak, loop dies anyway
+                except Exception:
                     log.debug("mcp: http client close failed for '%s'", self.cfg.name,
                               exc_info=True)
                 self._http_client = None

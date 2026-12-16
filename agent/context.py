@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Callable
+from collections.abc import Callable
 
 from agent.prompts import SUMMARIZE_PROMPT
 from agent.providers import Provider, ProviderError
@@ -84,7 +84,7 @@ class ContextManager:
                 text += f"\n[snippet truncated at {cap} chars]"
             messages.append({"role": "user", "content": f"[hook] {text}"})
         except Exception:  # noqa: BLE001 — never breaks a task
-            pass
+            return
 
     def note_usage(self, total_tokens: int | None) -> None:
         """Record the token total the provider reported for the last call."""
@@ -110,7 +110,7 @@ class ContextManager:
             content = m.get("content")
             if (m.get("role") == "tool" and i < boundary and isinstance(content, str)
                     and len(content) > STUB_MIN_CHARS and not content.startswith(STUB_PREFIX)):
-                name = names.get(m.get("tool_call_id"), "tool")
+                name = names.get(m.get("tool_call_id", ""), "tool")
                 first = content[:80].replace("\n", " ")
                 m = {**m, "content": f"{STUB_PREFIX}{name} result omitted: {first}... ({len(content)} chars)]"}
             out.append(m)

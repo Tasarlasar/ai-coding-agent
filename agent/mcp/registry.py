@@ -13,20 +13,28 @@ from __future__ import annotations
 import logging
 import os
 import threading
-import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any
 
 from agent import secrets as secrets_mod
 from agent.context import truncate_output
 from agent.mcp.config import load_mcp_confirmed, record_mcp_confirmed
-from agent.mcp.schema import mcp_tool_to_agent_tool, namespaced_tool_name, unique_tool_name
+from agent.mcp.schema import (
+    mcp_tool_to_agent_tool,
+    namespaced_tool_name,
+    unique_tool_name,
+)
 from agent.mcp.security import scrub_mcp_result
 from agent.mcp.toolinfo import MCPToolInfo
 from agent.tools import Tool, ToolContext, ToolResult
 from agent.workspace import Workspace
 
 log = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from agent.mcp.client import MCPClient
+
 
 # Plain fallback constants, not settings shadows (mcp_max_servers lives in
 # Settings and bounds load_mcp_configs instead).
@@ -133,7 +141,7 @@ class MCPRegistry:
             try:
                 old.disconnect()
             except Exception:  # noqa: BLE001 — best-effort
-                pass
+                log.debug("MCP disconnect failed during cleanup")
         client = self._build_client(cfg)
         try:
             client.connect()
@@ -174,7 +182,7 @@ class MCPRegistry:
             log.warning("mcp: server '%s': tool cap of %d reached; %d omitted",
                         name, _MAX_TOOLS_PER_SERVER, len(usable) - len(capped))
         with self._lock:
-            taken = set()
+            taken: set[str] = set()
             for other in self._states.values():
                 if other is not st:
                     taken.update(other.tools)
@@ -225,7 +233,7 @@ class MCPRegistry:
             return
         try:
             self._on_status(self._status_one(name))
-        except Exception:  # noqa: BLE001 — publishing must never break connects
+        except Exception:
             log.debug("mcp: status publish for '%s' failed", name, exc_info=True)
 
     def _status_one(self, name: str) -> dict:
@@ -272,7 +280,7 @@ class MCPRegistry:
             try:
                 client.disconnect()
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("MCP disconnect failed during cleanup")
         with self._lock:
             st.tools = {}
         st.state = "disabled"
@@ -310,7 +318,7 @@ class MCPRegistry:
         for client in clients:
             try:
                 client.disconnect()
-            except Exception:  # noqa: BLE001 — shutdown must complete
+            except Exception:
                 log.debug("mcp: client disconnect failed", exc_info=True)
         for st in self._states.values():
             if st.state in ("connected", "connecting"):

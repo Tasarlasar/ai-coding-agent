@@ -10,7 +10,7 @@ def test_settings_view_has_no_key_value_and_key_round_trip(tmp_path, monkeypatch
     monkeypatch.setenv("AGENT_API_KEY", "env-secret-value-1234")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = {"Origin": base}
             async with s.get(base + "/api/settings") as r:
                 text = await r.text()
@@ -61,7 +61,7 @@ def test_workspace_loosening_is_ignored_until_honored(tmp_path):
     (ws / ".agent" / "config.json").write_text(json.dumps({"permissions": {"write": "allow"}}))
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             async with s.get(base + "/api/settings") as r:
                 body = await r.json()
             assert body["settings"]["permissions"]["write"] == "ask" and body["loosened"] == {"write": "ask"}
@@ -75,9 +75,8 @@ def test_workspace_loosening_is_ignored_until_honored(tmp_path):
     run(go())
 def test_numeric_fields_can_be_cleared_back_to_the_default(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = {"Origin": base}
-            ws = server.config.workspace.root
             async def put(scope, key, value):
                 async with s.put(base + "/api/settings", json={"scope": scope, "key": key, "value": value}, headers=h) as r:
                     return r.status, await r.json()
@@ -93,7 +92,7 @@ def test_numeric_fields_can_be_cleared_back_to_the_default(tmp_path):
     run(go())
 def test_clear_endpoint_with_delete_and_persist(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = {"Origin": base}
             async with s.put(base + "/api/settings", json={"scope": "global", "key": "api_base", "value": "http://localhost:9988"}, headers=h) as r:
                 assert r.status == 200
@@ -112,12 +111,16 @@ def test_clear_endpoint_with_delete_and_persist(tmp_path):
     run(go())
 def test_delete_requires_origin_and_auth(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
-            async with s.delete(base + "/api/settings", params={"scope": "global", "key": "max_steps"}, headers={"Origin": "http://evil.example"}) as r:
-                assert r.status == 403
-        async with running(tmp_path, authed=False) as (server, s, base):
-            async with s.get(base + "/api/settings/raw", params={"scope": "global"}) as r:
-                assert r.status in (401, 403)
+        async with (
+            running(tmp_path) as (_server, s, base),
+            s.delete(base + "/api/settings", params={"scope": "global", "key": "max_steps"}, headers={"Origin": "http://evil.example"}) as r,
+        ):
+            assert r.status == 403
+        async with (
+            running(tmp_path, authed=False) as (_server, s, base),
+            s.get(base + "/api/settings/raw", params={"scope": "global"}) as r,
+        ):
+            assert r.status in (401, 403)
     run(go())
 def test_raw_json_view_masks_secrets_and_has_no_key_in_any_response(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_API_KEY", "env-secret-value-9999")

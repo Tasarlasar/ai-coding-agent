@@ -59,7 +59,7 @@ def child_pids():
             if marker in cmd:
                 pids.append(pid)
         return pids
-    out = subprocess.run(["ps", "-eo", "pid,ppid,command"], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-eo", "pid,ppid,command"], capture_output=True, text=True, check=False).stdout
     for line in out.splitlines():
         parts = line.split(None, 2)
         if len(parts) < 3:

@@ -15,7 +15,7 @@ def test_activity_filters_by_role_and_run(tmp_path):
         "# task 1 | fix\n2026-12-01T09:00:00 | edit | b.py | manual | \n#> Task done\n# end 1 done | 1 changes\n")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             async with s.get(base + "/api/activity") as r:
                 body = await r.json()
             paths = [e["path"] for e in body["entries"]]

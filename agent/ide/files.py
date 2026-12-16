@@ -5,8 +5,8 @@ import os
 import re
 import secrets
 import shutil
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from agent.tools import is_agent_dir_path
 from agent.workspace import PathEscapeError, Workspace, WorkspaceError
@@ -113,7 +113,7 @@ class FileService:
             raise FileError(404, "not_found", "no such directory")
         if not real.is_dir():
             raise FileError(400, "not_a_directory", "not a directory")
-        entries = []
+        entries: list[dict] = []
         try:
             with os.scandir(real) as it:
                 for e in it:
@@ -176,7 +176,7 @@ class FileService:
         return {"path": self.rel(real), "content": text, "etag": etag_of(st), "size": st.st_size,
                 "language": language_of(real.name), "readonly": self._read_only(real)}
 
-    def save(self, rel: str, content: object, if_match: str | None = None) -> dict:
+    def save(self, rel: object, content: object, if_match: str | None = None) -> dict:
         """Atomically save text. A stale `if_match` gives a 409 with the current etag."""
         if not isinstance(content, str):
             raise FileError(400, "invalid", "content must be a string")
@@ -221,7 +221,7 @@ class FileService:
             if tmp.exists():
                 tmp.unlink()
 
-    def create(self, rel: str, kind: str) -> dict:
+    def create(self, rel: object, kind: object) -> dict:
         """Create an empty file or a directory."""
         if kind not in ("file", "dir"):
             raise FileError(400, "invalid", "kind must be file or dir")
@@ -240,7 +240,7 @@ class FileService:
         self._touched(target)
         return {"path": self.rel(target), "kind": kind}
 
-    def rename(self, src: str, dst: str) -> dict:
+    def rename(self, src: object, dst: object) -> dict:
         """Rename or move inside the workspace."""
         a, b = self._lexical(src), self._lexical(dst)
         self._writable(a)
@@ -259,7 +259,7 @@ class FileService:
         self._touched(a, b)
         return {"path": self.rel(b)}
 
-    def delete(self, rel: str) -> dict:
+    def delete(self, rel: object) -> dict:
         """Delete a file, a symlink (never its target) or a directory tree."""
         target = self._lexical(rel)
         self._writable(target)
@@ -276,4 +276,4 @@ class FileService:
         return {"path": self.rel(target)}
 
 
-__all__ = ["FileService", "FileError", "language_of", "etag_of", "WorkspaceError"]
+__all__ = ["FileError", "FileService", "WorkspaceError", "etag_of", "language_of"]

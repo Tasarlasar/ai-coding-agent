@@ -13,20 +13,20 @@ from agent.hooks.events import (
     matches,
     scrub_preview,
 )
-from agent.hooks.runner import HookDecision, HookRunner, SNIPPET_CAP, writing_config
+from agent.hooks.runner import SNIPPET_CAP, HookDecision, HookRunner, writing_config
 
 __all__ = [
-    "HookConfig",
-    "load_hooks",
     "HOOK_EVENTS",
     "MATCHLESS_EVENTS",
-    "PRE_EVENTS",
     "PREVIEW_CHARS",
-    "build_payload",
-    "matches",
-    "scrub_preview",
+    "PRE_EVENTS",
+    "SNIPPET_CAP",
+    "HookConfig",
     "HookDecision",
     "HookRunner",
-    "SNIPPET_CAP",
+    "build_payload",
+    "load_hooks",
+    "matches",
+    "scrub_preview",
     "writing_config",
 ]

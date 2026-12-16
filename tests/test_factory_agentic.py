@@ -8,7 +8,7 @@ from agent.factory.memory import ActionContext, _cost
 from agent.factory.runner import FactoryRunner
 from agent.factory.store import RunStore, valid_run_id
 from agent.factory.stub_scripts import tc
-from agent.providers import Response, ProviderError
+from agent.providers import ProviderError, Response
 from agent.providers.fake import FakeProvider
 from agent.tools import build_tools
 from agent.workspace import Workspace, WorkspaceError
@@ -199,7 +199,7 @@ def test_cancellation_before_tool_execution(tmp_path):
 
 
 def test_factory_permission_denial_survives_followup_read(tmp_path):
-    runner, result = run(tmp_path, [call("write_file", path=".factory/history", content="override"),
+    _runner, result = run(tmp_path, [call("write_file", path=".factory/history", content="override"),
                                     call("list_dir"), Response("finished")])
     assert not (tmp_path / ".factory/history").exists()
     assert result.outcome == "unresolved"

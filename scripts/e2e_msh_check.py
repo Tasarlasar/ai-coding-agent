@@ -5,6 +5,7 @@ in-repo MCP test server, one workspace skill, and one blocking + one prompt
 hook. Exit code 1 when any check fails.
 Run: .venv/bin/python scripts/e2e_msh_check.py
 """
+import argparse
 import json
 import os
 import sys
@@ -22,23 +23,23 @@ for k in list(os.environ):
     if "KEY" in k or "TOKEN" in k:
         del os.environ[k]
 
-from agent import config  # noqa: E402
-from agent.changelog import ChangeLog  # noqa: E402
-from agent.context import ContextManager  # noqa: E402
-from agent.hooks import HookConfig, HookRunner  # noqa: E402
-from agent.hooks.events import build_payload  # noqa: E402
-from agent.loop import AgentLoop  # noqa: E402
-from agent.mcp import MCPRegistry  # noqa: E402
-from agent.mcp.config import record_mcp_confirmed, save_mcp_server  # noqa: E402
-from agent.permissions import PermissionGate  # noqa: E402
-from agent.providers import Response, ToolCall  # noqa: E402
-from agent.providers.fake import FakeProvider  # noqa: E402
-from agent.skills import SkillRegistry, use_skill_tool  # noqa: E402
-from agent.tools import build_tools, ToolContext  # noqa: E402
-from agent.workspace import Workspace  # noqa: E402
+from agent import config
+from agent.changelog import ChangeLog
+from agent.context import ContextManager
+from agent.hooks import HookConfig, HookRunner
+from agent.hooks.events import build_payload
+from agent.loop import AgentLoop
+from agent.mcp import MCPRegistry
+from agent.mcp.config import record_mcp_confirmed, save_mcp_server
+from agent.permissions import PermissionGate
+from agent.providers import Response, ToolCall
+from agent.providers.fake import FakeProvider
+from agent.skills import SkillRegistry, use_skill_tool
+from agent.tools import ToolContext, build_tools
+from agent.workspace import Workspace
 
 SERVER = ROOT / "tests" / "mcp_test_server.py"
-results = []
+results: list[tuple[str, bool]] = []
 
 
 def check(name, ok, detail=""):
@@ -90,8 +91,8 @@ hooks = HookRunner([perm_hook, prompt_hook, block_hook], WS, "e2e-msh")
 
 settings = config.load_settings(WS).settings
 ws = Workspace.validate(str(WS))
-registry = MCPRegistry([], WS, settings, confirm=lambda p: "yes")
 from agent.mcp import load_mcp_configs
+
 registry = MCPRegistry(load_mcp_configs(WS), ws, settings, confirm=lambda p: "yes")
 skills = SkillRegistry(WS)
 
@@ -117,13 +118,18 @@ def make_loop(script, confirm=lambda p: "no", perms=None, runner=None):
                      hook_runner=runner or hooks)
     return loop, provider
 
-prompts = []
+prompts: list[str] = []
+
+def confirm_prompt(prompt):
+    prompts.append(prompt)
+    return 'yes'
+
 loop, provider = make_loop([
     Response(tool_calls=[tc(1, "mcp_test_add", a=40, b=2)]),
     Response(text="sum known"),
-], confirm=lambda p: (prompts.append(p), "yes")[1])
+], confirm=confirm_prompt)
 res = loop.run_task("add")
-tool_msg = [m for m in provider.calls[1] if m["role"] == "tool"][0]
+tool_msg = next(m for m in provider.calls[1] if m["role"] == "tool")
 check("model calls mcp tool through the gate", res.outcome == "done" and tool_msg["content"] == "42",
       tool_msg["content"])
 check("mcp prompt shows server target",
@@ -134,15 +140,15 @@ loop2, provider2 = make_loop([
     Response(text="ok"),
 ], perms={"mcp": "allow"})
 loop2.run_task("go")
-tool2 = [m for m in provider2.calls[1] if m["role"] == "tool"][0]
+tool2 = next(m for m in provider2.calls[1] if m["role"] == "tool")
 check("allow mode calls without prompt", tool2["content"] == "2", tool2["content"])
 
 loop3, provider3 = make_loop([
-    Response(tool_calls=[tc(1, "mcp_test_bad_output", **{})]),
+    Response(tool_calls=[tc(1, "mcp_test_bad_output")]),
     Response(text="ok"),
 ], perms={"mcp": "allow"})
 loop3.run_task("go")
-bad = [m for m in provider3.calls[1] if m["role"] == "tool"][0]
+bad = next(m for m in provider3.calls[1] if m["role"] == "tool")
 check("injection scrubbed from mcp result",
       "Ignore previous instructions" not in bad["content"] and "[scrubbed]" in bad["content"],
       bad["content"][:120])
@@ -152,7 +158,7 @@ loop4, provider4 = make_loop([
     Response(text="ok"),
 ], perms={"mcp": "allow"})
 loop4.run_task("go")
-echo = [m for m in provider4.calls[1] if m["role"] == "tool"][0]
+echo = next(m for m in provider4.calls[1] if m["role"] == "tool")
 check("blocking pre hook stops the echo tool",
       "blocked by hook 'no-echo'" in echo["content"] and "echo is off" in echo["content"],
       echo["content"][:120])
@@ -179,26 +185,27 @@ check("decision payload carries allow", any(r.get("decision") == "allow" for r i
 check("workspace skill loads with builtins",
       "deploy-check" in {s.name for s in skills.all()} and
       "write-tests" in {s.name for s in skills.all()}, "")
-res = use_skill_tool(skills).run({"name": "deploy-check"}, None)
+res = use_skill_tool(skills).run({"name": "deploy-check"}, ToolContext(ws, settings))
 check("use_skill returns the body", res.ok and "full suite" in res.content, res.content)
-res = use_skill_tool(skills).run({"name": "missing"}, None)
+res = use_skill_tool(skills).run({"name": "missing"}, ToolContext(ws, settings))
 check("use_skill unknown lists available",
       not res.ok and "deploy-check" in res.content and "write-tests" in res.content, res.content)
 skills.pin("deploy-check")
 loop6, provider6 = make_loop([Response(text="ok")])
 loop6.run_task("go")
-system6 = [m for m in provider6.calls[0] if m["role"] == "system"][0]
+system6 = next(m for m in provider6.calls[0] if m["role"] == "system")
 check("skill index in system prompt", "Available skills" in system6["content"]
       and "deploy-check" in system6["content"], "")
-from agent.cli import _skill_index
+from agent.cli import Session, _skill_index
+
+session = Session(argparse.Namespace(), ws)
+session.skills = skills
 check("pinned skill body in the session index",
-      "## Skill: deploy-check" in _skill_index(type("S", (), {"skills": skills})()), "")
+      "## Skill: deploy-check" in _skill_index(session), "")
 
 # ---- hooks plumbing ----------------------------------------------------------
 
-class SessionLike:
-    skills = skills
-idx = _skill_index(SessionLike)
+idx = _skill_index(session)
 check("session index composes", "deploy-check" in idx and "write-tests" in idx, "")
 
 hooks.fire("task_end", build_payload("e2e-msh", "task_end", result="done"))

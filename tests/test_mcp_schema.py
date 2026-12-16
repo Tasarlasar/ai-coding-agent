@@ -8,7 +8,7 @@ from agent.mcp import (
     sanitize_name_part,
     unique_tool_name,
 )
-from agent.tools import Tool, ToolContext, ToolResult, _TYPES
+from agent.tools import _TYPES, Tool, ToolContext, ToolResult
 
 
 def cfg(name="test"):

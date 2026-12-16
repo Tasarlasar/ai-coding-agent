@@ -57,7 +57,7 @@ def test_workspace_overrides_global_same_name(ws, global_dir):
 
 
 def test_builtin_lowest_priority(ws, global_dir, monkeypatch):
-    import agent.skills.loader as loader
+    from agent.skills import loader
     fake = Path(ws) / "builtin"
     write_skill(fake, "bt", description="builtin one")
     monkeypatch.setattr(loader, "_builtin_dir", lambda: fake)
@@ -77,7 +77,7 @@ def test_bad_front_matter_skipped(ws):
     (d / "also-bad").mkdir()
     (d / "also-bad" / "SKILL.md").write_text("---\nname: also-bad\n---\nmissing fields\n")
     write_skill(ws / ".agent" / "skills", "good")
-    names = [s.name for s in load_skills(ws) if not s.source == "builtin"]
+    names = [s.name for s in load_skills(ws) if s.source != "builtin"]
     assert names == ["good"]
 
 
@@ -85,7 +85,7 @@ def test_invalid_name_rejected(ws):
     write_skill(ws / ".agent" / "skills", "Bad Name")
     write_skill(ws / ".agent" / "skills", "x" * 60)
     write_skill(ws / ".agent" / "skills", "ok-one")
-    mine = [s.name for s in load_skills(ws) if not s.source == "builtin"]
+    mine = [s.name for s in load_skills(ws) if s.source != "builtin"]
     assert mine == ["ok-one"]
 
 

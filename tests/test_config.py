@@ -170,3 +170,15 @@ def test_credentials_mode_and_warning():
     assert "chmod 600" in config.credentials_warning()
     config.save_api_key("another-key-1234")  # rewriting restores the mode
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_ciro_environment_precedence_and_legacy_fallback(monkeypatch):
+    monkeypatch.delenv("CIRO_THINK", raising=False)
+    monkeypatch.delenv("AIVAR_THINK", raising=False)
+    assert config._local_env("THINK") is None
+    monkeypatch.setenv("AIVAR_THINK", "1")
+    assert config._local_env("THINK") == "1"
+    monkeypatch.setenv("CIRO_THINK", "")
+    assert config._local_env("THINK") == ""
+    monkeypatch.setenv("CIRO_THINK", "0")
+    assert config._local_env("THINK") == "0"

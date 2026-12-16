@@ -28,7 +28,7 @@ export function renderWelcome(el) {
   el.append(h('div', { class: 'welcome', 'data-testid': 'welcome' },
     h('div', { class: 'row', style: 'justify-content:space-between' }, h('h1', { text: 'Welcome' }),
       h('button', { class: 'ghost', id: 'welcome-close', title: 'Close Welcome', 'aria-label': 'Close Welcome', onclick: () => deps.close() }, icon('close', 16))),
-    h('div', { class: 'muted', text: 'Aivar pairs a local coding agent with your editor.' }),
+    h('div', { class: 'muted', text: 'Ciro can explore your workspace, edit code and run checks locally.' }),
     h('div', { class: 'w-cols' },
       h('div', {}, h('h2', { text: 'Start' }), ...START.map((s) => h('button', { class: 'link', dataset: { cmd: s.command }, text: s.label, onclick: () => run(s.command) })),
         h('h2', { text: 'Recent' }),

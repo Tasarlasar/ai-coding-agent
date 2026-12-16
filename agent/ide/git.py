@@ -2,14 +2,17 @@
 Every git call is an argument list run without a shell, with cwd locked to the workspace root, a timeout
 and no network operation (no push, pull, fetch, clone). Paths are validated workspace-relative and come after `--`."""
 from __future__ import annotations
+
 import ast
 import os
 import posixpath
 import shutil
 import subprocess
 import warnings
+
 from agent.ide.files import FileError, language_of
 from agent.workspace import PathEscapeError, Workspace
+
 TIMEOUT_S = 10
 MAX_OUTPUT = 4_000_000
 MAX_TEXT = 2_000_000
@@ -38,7 +41,7 @@ class GitService:
             raise FileError(400, "invalid", "invalid argument")
         try:
             res = subprocess.run([self.exe, "-c", "core.quotepath=false", *args], cwd=str(self.ws.root), shell=False, env=self._env(),
-                                 capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+                                 capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
         except subprocess.TimeoutExpired:
             raise FileError(504, "git_timeout", "git took too long") from None
         except OSError:
@@ -75,7 +78,7 @@ class GitService:
         if not isinstance(p, str) or not p or "\0" in p or len(p) > 4096:
             raise FileError(400, "invalid", "invalid path")
         norm = posixpath.normpath(p.replace("\\", "/"))
-        if norm in (".", "") or norm.startswith("/") or norm == ".." or norm.startswith("../") or (len(norm) > 1 and norm[1] == ":"):
+        if norm in (".", "") or norm == ".." or norm.startswith(("/", "../")) or (len(norm) > 1 and norm[1] == ":"):
             raise FileError(400, "invalid", f"path must be inside the workspace: {p[:100]}")
         if norm.split("/")[0] in protect:
             raise FileError(403, "protected", f"this path is protected: {norm.split('/')[0]}")
@@ -102,7 +105,8 @@ class GitService:
             return {"git": True, "repo": False, "branch": None, "files": []}
         res = self._check_ok(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
         parts = res.stdout.decode("utf-8", "replace").split("\0")
-        files, i, truncated = [], 0, False
+        files: list[dict] = []
+        i, truncated = 0, False
         while i < len(parts) and parts[i]:
             entry = parts[i]
             x, y, path = entry[0], entry[1], entry[3:]

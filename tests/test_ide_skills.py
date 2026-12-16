@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from tests.ide_helpers import run, running
 
 
@@ -18,10 +16,12 @@ def write_skill(root: Path, name: str):
 def test_skills_listed_with_builtins(tmp_path):
     async def go():
         write_skill(tmp_path / "ws", "local-one")
-        async with running(tmp_path) as (srv, s, base):
-            async with s.get(base + "/api/skills") as r:
-                assert r.status == 200
-                d = await r.json()
+        async with (
+            running(tmp_path) as (_srv, s, base),
+            s.get(base + "/api/skills") as r,
+        ):
+            assert r.status == 200
+            d = await r.json()
         by = {x["name"]: x for x in d["skills"]}
         assert "write-tests" in by and by["write-tests"]["source"] == "builtin"
         assert "local-one" in by and by["local-one"]["source"] == "workspace"
@@ -32,7 +32,7 @@ def test_skills_listed_with_builtins(tmp_path):
 def test_skill_body_route(tmp_path):
     async def go():
         write_skill(tmp_path / "ws", "local-one")
-        async with running(tmp_path) as (srv, s, base):
+        async with running(tmp_path) as (_srv, s, base):
             async with s.get(base + "/api/skills/local-one") as r:
                 assert r.status == 200
                 d = await r.json()

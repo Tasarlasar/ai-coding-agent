@@ -4,11 +4,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from agent import config
 from agent.changelog import ChangeLog
-from agent.context import ContextManager, SNIPPET_CAP
+from agent.context import SNIPPET_CAP, ContextManager
 from agent.hooks import HookConfig, HookRunner
 from agent.loop import AgentLoop
 from agent.permissions import PermissionGate
@@ -95,7 +93,7 @@ def test_permission_decision_event_fires_with_record(tmp_path):
     (tmp_path / "a.txt").write_text("x")
     log = tmp_path / "perm.jsonl"
     hook = sh_hook("watch", "on_permission_decision", command=recorder(log))
-    loop, provider, _, _h = make(tmp_path, [
+    loop, _provider, _, _h = make(tmp_path, [
         Response(tool_calls=[call("read_file", {"path": "a.txt"})]),
         Response(text="done"),
     ], [hook])
@@ -110,7 +108,7 @@ def test_permission_decision_event_fires_with_record(tmp_path):
 def test_permission_decision_fires_on_decline(tmp_path):
     log = tmp_path / "deny.jsonl"
     hook = sh_hook("watch2", "on_permission_decision", command=recorder(log))
-    loop, provider, _, _h = make(tmp_path, [
+    loop, _provider, _, _h = make(tmp_path, [
         Response(tool_calls=[call("write_file", {"path": "b.txt", "content": "y"})]),
         Response(text="done"),
     ], [hook], confirm=lambda p: "no")
@@ -180,10 +178,7 @@ def test_inject_snippet_never_raises_and_caps():
     assert len(msgs[0]["content"]) <= SNIPPET_CAP + 60
     assert "truncated at" in msgs[0]["content"]
     # a non-string content: never raises; json/object fallback or skip, no crash
-    try:
-        ContextManager.inject_snippet(None, msgs, object())
-    except Exception:
-        raise AssertionError("inject_snippet raised on non-string content")
+    ContextManager.inject_snippet(None, msgs, object())
 
 
 def test_snippet_never_splits_tool_result_batch(tmp_path):

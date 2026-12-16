@@ -71,8 +71,9 @@ class RawClient:
     def close(self):
         try:
             self.proc.stdin.close()
-        except Exception:
-            pass
+        except OSError:
+            if self.proc.poll() is None:
+                raise
         try:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:

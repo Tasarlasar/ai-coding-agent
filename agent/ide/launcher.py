@@ -11,7 +11,7 @@ from agent.ide.app import IdeConfig, IdeServer
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="agent ide", description="Local web IDE (binds to 127.0.0.1 only)")
+    p = argparse.ArgumentParser(prog="ciro ide", description="Local web IDE (binds to 127.0.0.1 only)")
     p.add_argument("--workspace", help="workspace directory the IDE and agents may work in")
     p.add_argument("--port", type=int, default=0, help="port to listen on (default: a free port)")
     p.add_argument("--no-browser", action="store_true", help="print the URL but do not open a browser")
@@ -23,7 +23,7 @@ def _parser() -> argparse.ArgumentParser:
 
 async def _serve(server: IdeServer, port: int, open_browser: bool) -> None:
     await server.start(port)
-    print(f"Agent IDE: {server.launch_url()}", flush=True)
+    print(f"Ciro IDE: {server.launch_url()}", flush=True)
     print("If the browser did not open, restart the IDE to get a new link. Press Ctrl-C to stop.", flush=True)
     if open_browser:
         webbrowser.open(server.launch_url())

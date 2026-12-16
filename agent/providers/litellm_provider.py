@@ -19,6 +19,8 @@ def _retry_after(exc: Exception) -> float | None:
             raw = headers.get("retry-after") if headers is not None else None
         except Exception:  # noqa: BLE001
             raw = None
+    if raw is None:
+        return None
     try:
         val = float(raw)
     except (TypeError, ValueError):

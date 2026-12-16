@@ -1,8 +1,6 @@
 import os
 import sys
 
-import pytest
-
 from agent import config
 from agent.permissions import PermissionGate, resolve_mode
 from agent.tools import build_tools

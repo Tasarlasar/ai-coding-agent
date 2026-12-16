@@ -1,11 +1,15 @@
 """Chat context and model picker, goal validation, /api/models."""
 import json
+
 import pytest
+
 from agent.ide.chatctx import ContextError, build_context, with_context
 from agent.providers import Response
 from agent.providers.fake import FakeProvider
 from agent.workspace import Workspace
 from tests.ide_helpers import connect, is_event, run, running, send, until
+
+
 def ws_with(tmp_path):
     root = tmp_path / "w"
     (root / "src" / "deep" / "deeper").mkdir(parents=True)
@@ -68,14 +72,14 @@ def test_chat_send_context_and_model(tmp_path):
     run(go())
 def test_models_endpoint_never_returns_keys(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             async with s.get(base + "/api/models") as r:
                 text = await r.text()
             assert "key" not in text.lower()
     run(go())
 def test_goal_validation(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             ws = await connect(s, base)
             for payload in ({"idea": "x", "mode": "bad"}, {"idea": ""}, {"idea": "x", "stack": "node"}):
                 await send(ws, "factory.start", payload, "invalid")
@@ -89,7 +93,7 @@ def test_default_ide_chat_uses_local_runner(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "OllamaProvider", lambda: provider)
 
     async def go():
-        async with running(tmp_path, stub=False) as (server, s, base):
+        async with running(tmp_path, stub=False) as (_server, s, base):
             ws = await connect(s, base)
             await send(ws, "chat.send", {"text": "inspect"})
             frames = await until(ws, is_event("done"))

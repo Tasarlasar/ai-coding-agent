@@ -10,7 +10,7 @@ import secrets as _secrets
 import threading
 import time
 from collections import deque
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 from aiohttp import web
 
@@ -36,7 +36,7 @@ def origin_ok(origin: str | None, host_header: str | None, required: bool) -> bo
     """True when Origin is acceptable: equal to http://<host>, or absent when not required."""
     if origin is None:
         return not required
-    return bool(host_header) and origin.lower() == f"http://{host_header.lower()}"
+    return host_header is not None and bool(host_header) and origin.lower() == f"http://{host_header.lower()}"
 
 
 def tokens_equal(a: str, b: str) -> bool:

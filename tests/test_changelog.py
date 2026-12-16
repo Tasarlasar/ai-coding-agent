@@ -53,7 +53,7 @@ def test_shell_command_text_never_in_file(log):
     text = log.path.read_text()
     assert "sk-SECRET" not in text and "pytest" not in text
     assert "#> verify: 1 shell run(s), last exit 0" in text
-    shown = [t for t in terminal if "verify:" in t][0]
+    shown = next(t for t in terminal if "verify:" in t)
     assert "pytest --key sk-SECRET" in shown and len(shown) <= 2 + len("verify: ") + 80 + len(" -> exit 0") + 1
 
 

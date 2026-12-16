@@ -101,14 +101,15 @@ def test_skill_index_reaches_system_prompt(ws):
     reg = SkillRegistry(ws.root)
     loop, provider, _ = make_loop(ws, reg, [Response(text="ok")])
     loop.run_task("go")
-    system = [m for m in provider.calls[0] if m["role"] == "system"][0]
+    system = next(m for m in provider.calls[0] if m["role"] == "system")
     assert "Available skills" in system["content"]
     assert "- demo: When demo." in system["content"]
 
 
 def test_pinned_body_reaches_system_prompt(ws):
-    from agent.cli import Session
     import argparse
+
+    from agent.cli import Session
     write_skill(ws.root, "demo", body="Always run the suite.")
     reg = SkillRegistry(ws.root)
     assert reg.pin("demo") is True

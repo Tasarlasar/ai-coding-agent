@@ -13,7 +13,7 @@ def hdr(base):
 
 def test_full_file_cycle(tmp_path):
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = hdr(base)
             async with s.post(base + "/api/fs/create", json={"path": "src/a.py", "kind": "file"}, headers=h) as r:
                 assert r.status == 201
@@ -47,7 +47,7 @@ def test_tree_order_hidden_and_readonly(tmp_path):
     (ws / "b.txt").write_text("x")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             async with s.get(base + "/api/tree") as r:
                 entries = (await r.json())["entries"]
             assert [e["name"] for e in entries] == [".factory", "Adir", "zdir", "b.txt"]
@@ -71,7 +71,7 @@ def test_path_safety_table(tmp_path, path, status, code):
     os.symlink(outside, ws / "link_out")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = hdr(base)
             async with s.get(base + "/api/file", params={"path": path}) as r:
                 assert (r.status, (await r.json())["error"]) == (status, code)
@@ -97,7 +97,7 @@ def test_delete_symlink_keeps_target_and_agent_dir_refused(tmp_path):
     os.symlink(outside, ws / "link_out")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             h = hdr(base)
             async with s.delete(base + "/api/fs", params={"path": "link_out"}, headers=h) as r:
                 assert r.status == 200
@@ -119,7 +119,7 @@ def test_size_and_binary_limits(tmp_path):
     (ws / "late_bad.txt").write_bytes(b"a" * 9000 + b"\xff\xfe")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             for name, status, code in (("big.txt", 413, "too_large"), ("bin.dat", 415, "binary"),
                                        ("late_bad.txt", 415, "binary")):
                 async with s.get(base + "/api/file", params={"path": name}) as r:
@@ -136,7 +136,7 @@ def test_factory_run_id_validation_and_artifacts(tmp_path):
     (d / "notes.txt").write_text("x")
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             for bad in ("..%2f..%2fx", "not-a-run", "20261201-101500-AB12"):
                 async with s.get(f"{base}/api/factory/runs/{bad}") as r:
                     assert r.status == 400 and (await r.json())["error"] == "invalid_run", bad

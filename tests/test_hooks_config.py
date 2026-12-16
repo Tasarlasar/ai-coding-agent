@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import pytest
 
-from agent import config
-from agent.hooks import HOOK_EVENTS, HookConfig, build_payload, load_hooks, matches, scrub_preview
+from agent.hooks import (
+    HOOK_EVENTS,
+    HookConfig,
+    build_payload,
+    load_hooks,
+    matches,
+    scrub_preview,
+)
 
 
 def write_hooks(path: Path, hooks, version=1):

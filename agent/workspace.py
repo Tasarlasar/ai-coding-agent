@@ -7,12 +7,10 @@ from pathlib import Path
 
 class WorkspaceError(Exception):
     """Raised for an invalid workspace directory."""
-    pass
 
 
 class PathEscapeError(WorkspaceError):
     """Raised when a path resolves outside the workspace."""
-    pass
 
 
 class Workspace:
@@ -21,7 +19,7 @@ class Workspace:
         self.root = root
 
     @staticmethod
-    def validate(path_str: str) -> "Workspace":
+    def validate(path_str: str) -> Workspace:
         """Build a Workspace from a user-supplied path, or raise WorkspaceError."""
         if not path_str or not path_str.strip():
             raise WorkspaceError("no directory given")

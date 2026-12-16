@@ -1,10 +1,13 @@
 """#file and #folder context for chat messages. Every path goes through Workspace.resolve."""
 from __future__ import annotations
+
 import os
 import re
 from pathlib import Path
+
 from agent.ide.files import BINARY_SNIFF, HIDDEN_DEFAULT
 from agent.workspace import PathEscapeError, Workspace
+
 MAX_ITEMS = 10
 MAX_FILE_BYTES = 100_000
 MAX_TREE_ENTRIES = 200

@@ -3,9 +3,22 @@ import json
 import httpx
 import pytest
 
-from agent.factory.knowledge import KnowledgeGraph, _parts, _references, _source, _vector
+from agent.factory.knowledge import (
+    KnowledgeGraph,
+    _parts,
+    _references,
+    _source,
+    _vector,
+)
 from agent.providers import ProviderError
-from agent.providers.ollama import MODEL, THINKING_MODEL, WINDOW, OllamaProvider, _available, _cost
+from agent.providers.ollama import (
+    MODEL,
+    THINKING_MODEL,
+    WINDOW,
+    OllamaProvider,
+    _available,
+    _cost,
+)
 from agent.workspace import Workspace
 
 

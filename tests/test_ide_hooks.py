@@ -5,9 +5,7 @@ import asyncio
 import json
 from pathlib import Path
 
-import pytest
-
-from tests.ide_helpers import run, running, connect, until, is_event, event_types
+from tests.ide_helpers import connect, is_event, run, running, until
 
 
 def write_hooks(root: Path, hooks):
@@ -26,10 +24,12 @@ def test_api_hooks_lists_configured(tmp_path):
     ])
 
     async def go():
-        async with running(tmp_path) as (srv, s, base):
-            async with s.get(base + "/api/hooks") as r:
-                assert r.status == 200
-                d = await r.json()
+        async with (
+            running(tmp_path) as (_srv, s, base),
+            s.get(base + "/api/hooks") as r,
+        ):
+            assert r.status == 200
+            d = await r.json()
         by = {h["id"]: h for h in d["hooks"]}
         assert by["guard-shell"]["event"] == "pre_tool_use"
         assert by["guard-shell"]["match"] == "^run_shell$"
@@ -41,9 +41,11 @@ def test_api_hooks_lists_configured(tmp_path):
 
 def test_api_hooks_empty_by_default(tmp_path):
     async def go():
-        async with running(tmp_path) as (srv, s, base):
-            async with s.get(base + "/api/hooks") as r:
-                d = await r.json()
+        async with (
+            running(tmp_path) as (_srv, s, base),
+            s.get(base + "/api/hooks") as r,
+        ):
+            d = await r.json()
         assert d["hooks"] == []
     run(go())
 
@@ -79,6 +81,7 @@ def test_hook_invoked_event_published(tmp_path):
 
 def test_cli_session_start_hook_fires(monkeypatch, tmp_path, capsys):
     import builtins
+
     from agent import cli
     root = tmp_path / "ws"
     root.mkdir()

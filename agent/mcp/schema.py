@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Callable, Iterable
+from collections.abc import Callable, Iterable
+from typing import Any
 
-from agent.tools import Tool, ToolContext, ToolResult
 from agent.mcp.config import MCPServerConfig
 from agent.mcp.toolinfo import MCPToolInfo
+from agent.tools import Tool, ToolContext, ToolResult
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +134,7 @@ def _no_dispatch(name: str) -> Callable[[dict, ToolContext], ToolResult]:
 def mcp_tool_to_agent_tool(
     server_name: str,
     tool: MCPToolInfo,
-    cfg: MCPServerConfig,  # noqa: ARG001 — kept per the design signature; used by the registry
+    cfg: MCPServerConfig,
     run: Callable[[dict, ToolContext], ToolResult] | None = None,
 ) -> Tool:
     """Convert one discovered MCP tool into an agent `Tool`.

@@ -6,19 +6,19 @@ import getpass
 import os
 import sys
 import uuid
-from typing import Callable
+from collections.abc import Callable
 
 from agent import config
 from agent.changelog import ChangeLog
 from agent.config import CATEGORIES, MODES, UNSET, ConfigError, LoadedSettings
 from agent.context import ContextManager
-from agent.loop import AgentLoop
-from agent.providers.ollama import MODEL, THINKING_MODEL
-from agent.mcp import MCPRegistry, load_mcp_configs
-from agent.permissions import PermissionGate
-from agent.skills import SkillRegistry
 from agent.hooks import HookRunner, load_hooks
 from agent.hooks.events import build_payload
+from agent.loop import AgentLoop
+from agent.mcp import MCPRegistry, load_mcp_configs
+from agent.permissions import PermissionGate
+from agent.providers.ollama import MODEL, THINKING_MODEL
+from agent.skills import SkillRegistry
 from agent.textutil import NO_INPUT_HINT, clean_input
 from agent.tools import build_tools
 from agent.workspace import Workspace, WorkspaceError
@@ -164,7 +164,7 @@ def _provider_problem(settings, api_key: str | None) -> str | None:
     return LiteLLMProvider.preflight(settings.model, api_key, settings.api_base)
 
 
-def _skill_index(session: "Session") -> str:
+def _skill_index(session: Session) -> str:
     """The always-included index plus the bodies of skills pinned this session."""
     reg = session.skills
     if reg is None:
@@ -177,7 +177,7 @@ def _skill_index(session: "Session") -> str:
 
 def _run_task(session: Session, request: str) -> None:
     settings = session.load().settings
-    if not session.args.model or settings.model == MODEL:
+    if not session.args.model or not settings.model or settings.model == MODEL:
         from agent.factory.runner import FactoryRunner
         try:
             runner = FactoryRunner(session.workspace, settings, mode="interactive", confirm=_confirm,
@@ -305,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
             print("the IDE is not available in this installation")
             return 2
         return ide_main(args_list[1:])
-    parser = argparse.ArgumentParser(prog="agent", description="Personal AI coding agent")
+    parser = argparse.ArgumentParser(prog="ciro", description="Ciro, a local AI coding agent")
     parser.add_argument("--workspace", help="workspace directory the agent may work in")
     parser.add_argument("--model", help="explicit provider override (default: local Qwen3 4B Instruct)")
     parser.add_argument("--max-steps", type=int, help="maximum model calls per task (default 25)")
@@ -330,8 +330,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
     problem = _provider_problem(loaded.settings, config.resolve_api_key(os.environ)) if args.model else None
     if not args.model:
-        local_model = THINKING_MODEL if os.getenv("AIVAR_THINK") == "1" else MODEL
-        print(f"Local model: {local_model} · interactive")
+        local_model = THINKING_MODEL if config._local_env("THINK") == "1" else MODEL
+        print(f"Ciro · Local model: {local_model} · interactive")
     if problem:
         print(f"{problem} (tasks are disabled until fixed; /config is available)")
     print(HELP)

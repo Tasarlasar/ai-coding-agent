@@ -61,7 +61,7 @@ def test_permission_deny_timeout_and_disconnect(tmp_path):
             resolved = [f for f in frames if f["kind"] == "event" and f["event"]["type"] == "permission_resolved"]
             assert resolved and resolved[0]["event"]["data"]["answer"] == "no"  # timed out
             assert not (server.config.workspace.root / "a.txt").exists()
-            result = [f for f in frames if f["kind"] == "event" and f["event"]["type"] == "tool_result"][0]
+            result = next(f for f in frames if f["kind"] == "event" and f["event"]["type"] == "tool_result")
             assert result["event"]["data"]["ok"] is False
     run(go())
 
@@ -90,7 +90,7 @@ def test_stop_and_busy(tmp_path):
             return Response(tool_calls=[call(1, "list_dir", path=".")])
 
     async def go():
-        async with running(tmp_path, chat_provider_factory=lambda st, key: Slow()) as (server, s, base):
+        async with running(tmp_path, chat_provider_factory=lambda st, key: Slow()) as (_server, s, base):
             ws = await connect(s, base)
             await send(ws, "chat.send", {"text": "x"}, "a")
             await until(ws, lambda f: f["kind"] == "ack" and f["id"] == "a")
@@ -137,8 +137,8 @@ def test_invalid_frames_and_limits(tmp_path):
                 pass  # the server may close while the frame is still being written
             try:
                 await ws2.receive()
-            except Exception:  # noqa: BLE001
-                pass
+            except (ConnectionError, aiohttp.ClientError):
+                assert ws2.closed
             assert ws2.closed and ws2.close_code in (1009, 1006, None)  # 1006 if the reset beat the close frame
             for _ in range(100):
                 if not server.services.hub.conns:
@@ -150,11 +150,11 @@ def test_invalid_frames_and_limits(tmp_path):
 
 def test_ws_rejects_missing_cookie_and_origin(tmp_path):
     async def go():
-        async with running(tmp_path, authed=False) as (server, s, base):
+        async with running(tmp_path, authed=False) as (_server, s, base):
             with pytest.raises(aiohttp.WSServerHandshakeError) as err:
                 await s.ws_connect(base + "/ws", headers={"Origin": base})
             assert err.value.status == 401
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             with pytest.raises(aiohttp.WSServerHandshakeError) as err:
                 await s.ws_connect(base + "/ws", headers={"Origin": "http://evil.example"})
             assert err.value.status == 403

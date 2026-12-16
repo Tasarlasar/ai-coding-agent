@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 
+from agent import config
 from agent.providers.ollama import WINDOW
 from agent.tools import Tool, ToolResult
 from agent.workspace import WorkspaceError
@@ -305,6 +306,7 @@ class KnowledgeGraph:
     def __init__(self, workspace):
         self.ws = workspace
         self.key = hashlib.sha256(str(workspace.root).encode()).hexdigest()[:24]
+        # Preserve the on-disk namespace so existing indexes remain usable.
         self.label = "AivarPart_" + self.key
         self.index = "aivar_vec_" + self.key
         self.text_index = "aivar_text_" + self.key
@@ -312,10 +314,10 @@ class KnowledgeGraph:
         self._reference_cache = {}
 
     def _query(self, statement, **params):
-        password = os.getenv("AIVAR_NEO4J_PASSWORD")
-        port = os.getenv("AIVAR_NEO4J_PORT", "7474")
-        if not password or not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
-            raise ValueError("Set AIVAR_NEO4J_PASSWORD and a valid local Neo4j port.")
+        password = config._local_env("NEO4J_PASSWORD")
+        port = config._local_env("NEO4J_PORT", "7474")
+        if not password or not port or not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+            raise ValueError("Set CIRO_NEO4J_PASSWORD and a valid local Neo4j port.")
         try:
             with httpx.Client(trust_env=False, timeout=20, auth=("neo4j", password)) as client:
                 reply = client.post(f"http://127.0.0.1:{port}/db/neo4j/query/v2",

@@ -61,6 +61,7 @@ def test_state_round_trip(tmp_path):
     assert config.load_state()["last_workspace"] == str(tmp_path)
 def _run_main(monkeypatch, tmp_path, lines, extra=None):
     import builtins
+
     from agent import cli
     tasks, it = [], iter(lines)
     def fake_input(prompt=""):
@@ -116,14 +117,15 @@ def test_hash_unknown_name_stays_a_task(monkeypatch, tmp_path, capsys):
 
 
 def test_skill_flag_pins_and_unknown_fails(monkeypatch, tmp_path, capsys):
-    code, tasks = _run_main(monkeypatch, tmp_path, ["/skills", "/exit"],
+    code, _tasks = _run_main(monkeypatch, tmp_path, ["/skills", "/exit"],
                             extra=["--skill", "write-tests"])
     out = capsys.readouterr().out
     assert code == 0
     assert "pinned this session: write-tests" in out
     # unknown skill: hard startup error
-    import agent.cli as cli
     import builtins
+
+    from agent import cli
     monkeypatch.setattr(builtins, "input", lambda prompt="": "/exit")
     code = cli.main(["--workspace", str(tmp_path), "--model", "stub", "--skill", "nope"])
     out = capsys.readouterr().out

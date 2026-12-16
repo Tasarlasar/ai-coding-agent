@@ -3,8 +3,13 @@ import json
 import pytest
 
 from agent import config
-from agent.context import (STUB_PREFIX, SUMMARY_PREFIX, ContextManager, estimate_tokens,
-                           truncate_output)
+from agent.context import (
+    STUB_PREFIX,
+    SUMMARY_PREFIX,
+    ContextManager,
+    estimate_tokens,
+    truncate_output,
+)
 from agent.providers import ProviderError, Response
 from agent.providers.fake import FakeProvider
 

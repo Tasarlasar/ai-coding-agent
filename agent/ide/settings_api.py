@@ -5,15 +5,16 @@ import json
 import os
 import re
 import threading
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from agent import config
-from agent.config import CATEGORIES, ConfigError, LoadedSettings, UNSET
+from agent.config import CATEGORIES, UNSET, ConfigError, LoadedSettings
 from agent.ide.files import READ_ONLY_TOP, FileError
 
 GLOBAL_ONLY_KEYS = ("model", "api_base", "api_key")
 MAX_KEY_CHARS = 4096
-SECRET_NAME = re.compile(r"(api[_-]?key|token|secret|password|credential)$", re.I)
+SECRET_NAME = re.compile(r"(api[_-]?key|token|secret|password|credential)$", re.IGNORECASE)
 MASK = "********"
 MAX_RAW_CHARS = 200_000
 def mask_secrets(value: Any) -> Any:

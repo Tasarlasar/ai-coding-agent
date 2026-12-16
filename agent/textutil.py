@@ -1,5 +1,6 @@
 """Small text helpers shared by the CLI and the IDE chat."""
 from __future__ import annotations
+
 import re
 import unicodedata
 

@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import sys
 import time
 
@@ -124,7 +123,7 @@ def test_shell_exit_sends_exit_frame_and_bad_params(tmp_path):
     allow_shell(tmp_path)
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             ws = await term(s, base)
             await type_(ws, "exit 3\n")
             seen = None

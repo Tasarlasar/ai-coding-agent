@@ -1,9 +1,9 @@
 import pytest
 
-from agent.ide.hunks import apply_decisions, compute_hunks
 from agent.ide.changes import ChangeStore
 from agent.ide.files import FileError, FileService
-from agent.tools import build_tools, ToolContext
+from agent.ide.hunks import apply_decisions, compute_hunks
+from agent.tools import ToolContext, build_tools
 from agent.workspace import Workspace
 
 BEFORE = "a\nb\nc\nd\ne\nf\ng\n"

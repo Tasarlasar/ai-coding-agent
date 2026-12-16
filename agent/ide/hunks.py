@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import difflib
+from collections.abc import Collection
 from dataclasses import dataclass
-from typing import Collection
 
 
 @dataclass(frozen=True)

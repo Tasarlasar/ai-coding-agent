@@ -77,10 +77,7 @@ def test_never_raises_on_bad_input():
         def __str__(self):
             raise RuntimeError("boom")
 
-    try:
-        scrub_mcp_result("plain text", "fetch")  # sanity
-    except Exception:
-        raise AssertionError("scrubber raised on plain input")
+    scrub_mcp_result("plain text", "fetch")  # sanity
     # str(Bad()) would raise; the scrubber only ever receives str, but must
     # not blow up even if handed one via a duck-typed caller.
     assert isinstance(scrub_mcp_result("ok", "fetch"), str)

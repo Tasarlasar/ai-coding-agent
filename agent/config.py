@@ -5,10 +5,17 @@ import json
 import os
 import stat
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any
+
+
+def _local_env(key: str, default: str | None = None) -> str | None:
+    """Explicit Ciro values, including an empty opt-out, override legacy settings."""
+    return os.getenv("CIRO_" + key, os.getenv("AIVAR_" + key, default))
+
 
 CATEGORIES = ("read", "write", "edit", "shell", "mcp")
 MODES = ("allow", "ask", "deny")
@@ -33,7 +40,6 @@ UNSET = object()
 
 class ConfigError(Exception):
     """Raised when a setting cannot be saved or is invalid."""
-    pass
 
 
 @dataclass(frozen=True)
@@ -181,7 +187,7 @@ def load_settings(workspace: Path | None, overrides: Mapping[str, Any] | None = 
         wpath = workspace_config_path(workspace)
         wdata, w = _read_json(wpath)
         warnings += w
-    ws = _clean(wdata, "workspace", wpath, warnings) if wdata is not None else {}
+    ws = _clean(wdata, "workspace", wpath, warnings) if wpath is not None and wdata is not None else {}
 
     values: dict[str, Any] = {k: v for k, v in DEFAULTS.items() if k != "permissions"}
     sources: dict[str, str] = {k: "default" for k in values}

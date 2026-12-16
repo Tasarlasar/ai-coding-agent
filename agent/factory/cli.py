@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 
 from agent.factory.knowledge import KnowledgeGraph
-from agent.factory.runner import FactoryRunner, MODES
+from agent.factory.runner import MODES, FactoryRunner
 from agent.factory.stub_scripts import goal_script
 from agent.providers.fake import FakeProvider
 from agent.workspace import Workspace, WorkspaceError
@@ -12,7 +12,7 @@ from agent.workspace import Workspace, WorkspaceError
 
 def main(argv: list[str]) -> int:
     from agent import cli
-    parser = argparse.ArgumentParser(prog="agent factory", description="Run a local Qwen3 coding goal")
+    parser = argparse.ArgumentParser(prog="ciro factory", description="Run a local Qwen3 coding goal")
     parser.add_argument("goal", nargs="?")
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--mode", choices=MODES, default="autonomous")
@@ -24,7 +24,7 @@ def main(argv: list[str]) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        return int(exc.code)
+        return exc.code if isinstance(exc.code, int) else 2
     if args.max_steps is not None and not 1 <= args.max_steps <= 200:
         print("Choose a step budget between 1 and 200.")
         return 2

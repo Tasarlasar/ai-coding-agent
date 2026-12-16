@@ -1,6 +1,8 @@
 """Find in files and the file index: options, limits, ignore rules, symlinks and authentication."""
 import os
+
 import pytest
+
 from agent.ide import search as S
 from agent.ide.files import FileError
 from agent.workspace import Workspace
@@ -119,7 +121,7 @@ def test_endpoint_results_validation_and_auth(tmp_path):
     make(tmp_path)
 
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path) as (_server, s, base):
             async with s.get(base + "/api/search", params={"q": "FOO", "case": "1", "max": "5"}, headers=hdr(base)) as r:
                 body = await r.json()
                 assert r.status == 200 and [x["path"] for x in body["results"]] == ["src/b.txt"]
@@ -134,7 +136,7 @@ def test_endpoint_results_validation_and_auth(tmp_path):
             for url in ("/api/search?q=foo", "/api/files/list"):
                 async with s.get(base + url, headers={"Origin": "http://evil.example"}) as r:
                     assert r.status == 403
-        async with running(tmp_path, authed=False) as (server, s, base):
+        async with running(tmp_path, authed=False) as (_server, s, base):
             for url in ("/api/search?q=foo", "/api/files/list"):
                 async with s.get(base + url, headers=hdr(base)) as r:
                     assert r.status == 401

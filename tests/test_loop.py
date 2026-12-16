@@ -2,13 +2,13 @@ import json
 
 import pytest
 
-from agent.context import ContextManager
-from agent.loop import AgentLoop
-from agent.providers import ProviderError, Response, ToolCall
-from agent.providers.fake import FakeProvider
 from agent import config
 from agent.changelog import ChangeLog
+from agent.context import ContextManager
+from agent.loop import AgentLoop
 from agent.permissions import PermissionGate
+from agent.providers import ProviderError, Response, ToolCall
+from agent.providers.fake import FakeProvider
 from agent.tools import build_tools
 from agent.workspace import Workspace
 
@@ -77,9 +77,9 @@ def test_parse_error_call(tmp_path):
     loop, provider, _ = make(tmp_path, [Response(tool_calls=[bad]), Response(text="ok")])
     loop.run_task("go")
     second = provider.calls[1]
-    assistant = [m for m in second if m["role"] == "assistant"][0]
+    assistant = next(m for m in second if m["role"] == "assistant")
     assert assistant["tool_calls"][0]["function"]["arguments"] == "{}"
-    tool = [m for m in second if m["role"] == "tool"][0]
+    tool = next(m for m in second if m["role"] == "tool")
     assert tool["content"].startswith("ERROR: bad arguments")
 
 
@@ -89,7 +89,7 @@ def test_raw_arguments_round_trip(tmp_path):
     loop, provider, _ = make(tmp_path, [
         Response(tool_calls=[call("read_file", {"path": "a.txt"}, raw=raw)]), Response(text="ok")])
     loop.run_task("go")
-    assistant = [m for m in provider.calls[1] if m["role"] == "assistant"][0]
+    assistant = next(m for m in provider.calls[1] if m["role"] == "assistant")
     assert assistant["tool_calls"][0]["function"]["arguments"] == raw
 
 
@@ -178,7 +178,7 @@ def test_loop_truncates_and_stubs_through_context(tmp_path):
     script.append(Response(text="done"))
     loop, provider, _ = make(tmp_path, script)
     assert loop.run_task("read").outcome == "done"
-    first_result = [m for m in provider.calls[1] if m["role"] == "tool"][0]["content"]
+    first_result = next(m for m in provider.calls[1] if m["role"] == "tool")["content"]
     assert "omitted" in first_result and "use start_line/end_line" in first_result
     last_call = provider.calls[-1]
     assert any(m["role"] == "tool" and m["content"].startswith("[old read_file result omitted") for m in last_call)
@@ -194,7 +194,7 @@ def test_second_task_does_not_see_first(tmp_path):
 
 def test_absolute_path_logged_relative_and_failed_edit_not_logged(tmp_path):
     (tmp_path / "e.txt").write_text("hello")
-    loop, provider, events = make(tmp_path, [
+    loop, _provider, events = make(tmp_path, [
         Response(tool_calls=[
             call("write_file", {"path": str(tmp_path / "pkg" / "a.py"), "content": "x", "reason": "make a"}, id="1"),
             call("edit_file", {"path": "e.txt", "old_text": "nope", "new_text": "x", "reason": "bad"}, id="2"),

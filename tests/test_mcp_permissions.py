@@ -1,5 +1,4 @@
 """msh-006: PermissionGate mcp integration — shown-target, per-server keys, force_ask, last_decision."""
-import pytest
 
 from agent import config
 from agent.permissions import PermissionGate
@@ -42,7 +41,7 @@ OTHER = mcp_tool("mcp_weather_get", "weather")
 
 def test_mcp_default_is_ask_and_prompts_with_server_target(tmp_path):
     gate, calls = gate_for(tmp_path, {}, ["yes"])
-    ok, msg = gate.check(ADD, {"a": 1, "b": 2})
+    ok, _msg = gate.check(ADD, {"a": 1, "b": 2})
     assert ok and calls, "default mcp mode must prompt"
     assert calls[0].startswith("mcp mcp_fetch_add: fetch:")
     assert "1" not in calls[0]  # only the first string arg is shown
@@ -56,7 +55,7 @@ def test_prompt_shows_first_string_argument(tmp_path):
 
 def test_always_grants_per_server_session_key(tmp_path):
     session = set()
-    gate, calls = gate_for(tmp_path, {}, ["always"], session)
+    gate, _calls = gate_for(tmp_path, {}, ["always"], session)
     assert gate.check(ADD, {"a": 1, "b": 2}) == (True, "")
     assert session == {"mcp:fetch"}
     # other tools on the same server are silenced for the session
@@ -68,7 +67,7 @@ def test_always_grants_per_server_session_key(tmp_path):
 
 def test_per_server_always_does_not_silence_other_server(tmp_path):
     session = set()
-    gate, calls = gate_for(tmp_path, {}, ["always", "no"], session)
+    gate, _calls = gate_for(tmp_path, {}, ["always", "no"], session)
     assert gate.check(ADD, {"a": 1, "b": 2}) == (True, "")  # fetch granted
     ok, _ = gate.check(OTHER, {"city": "oslo"})              # weather still asks
     assert not ok and "mcp:weather" not in session
@@ -88,7 +87,7 @@ def test_mcp_deny_mode_blocks_without_prompt(tmp_path):
 
 def test_force_ask_overrides_allow_mode(tmp_path):
     gate, calls = gate_for(tmp_path, {"mcp": "allow"}, ["yes"])
-    ok, msg = gate.check(ADD, {"a": 1, "b": 2}, force_ask=True)
+    ok, _msg = gate.check(ADD, {"a": 1, "b": 2}, force_ask=True)
     assert ok and calls and "fetch" in calls[0]
 
 
@@ -130,7 +129,7 @@ def test_last_decision_none_on_early_returns_and_reset(tmp_path):
     tools = build_tools()
     gate, _ = gate_for(tmp_path, {}, ["yes"])
     # path-escape early return: no decision recorded
-    ok, msg = gate.check(tools["read_file"], {"path": "../outside"})
+    ok, _msg = gate.check(tools["read_file"], {"path": "../outside"})
     assert not ok and gate.last_decision is None
     # a later successful decision, then reset on the next check's entry
     gate.check(ADD, {"a": 1, "b": 2})

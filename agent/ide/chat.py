@@ -6,18 +6,18 @@ import itertools
 import os
 import threading
 import uuid
-from typing import Callable
+from collections.abc import Callable
 
 from agent import config, secrets
 from agent.changelog import ChangeLog
 from agent.context import ContextManager
 from agent.factory.events import EventBus
 from agent.factory.runner import FactoryRunner
-from agent.providers.ollama import MODEL
-from agent.ide.chatctx import MAX_MODEL_CHARS, ContextError, build_context, with_context
+from agent.ide.chatctx import MAX_MODEL_CHARS, build_context, with_context
 from agent.loop import AgentLoop
 from agent.permissions import PermissionGate
 from agent.providers.fake import FakeProvider
+from agent.providers.ollama import MODEL
 from agent.tools import build_tools
 
 MAX_TEXT = 8000
@@ -34,7 +34,7 @@ class PermissionBroker:
     def ask(self, prompt: str) -> str:
         """Return "yes", "always" or "no". Timeout, disconnect and shutdown answer "no"."""
         rid = uuid.uuid4().hex[:12]
-        entry = {"event": threading.Event(), "answer": "no", "prompt": prompt[:500]}
+        entry: dict = {"event": threading.Event(), "answer": "no", "prompt": prompt[:500]}
         with self._lock:
             self._pending[rid] = entry
         self.publish("permission_request", {"request_id": rid, "prompt": entry["prompt"]})

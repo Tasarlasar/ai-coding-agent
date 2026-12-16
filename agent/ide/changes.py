@@ -1,13 +1,14 @@
 """Before/after snapshots of agent writes, so the user can reject individual hunks."""
 from __future__ import annotations
 
+import builtins
 import dataclasses
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from agent.ide.files import FileError, FileService
 from agent.ide.hunks import apply_decisions, compute_hunks
@@ -50,7 +51,9 @@ class ChangeRecord:
     def to_json(self, with_text: bool = True) -> dict:
         """JSON form including the hunks."""
         diffable = self.before is not None and self.after is not None
-        hunks = [h.to_json() for h in compute_hunks(self.before, self.after)] if diffable else []
+        hunks = []
+        if self.before is not None and self.after is not None:
+            hunks = [h.to_json() for h in compute_hunks(self.before, self.after)]
         out = {"id": self.id, "path": self.path, "role": self.role, "task_id": self.task_id, "ts": self.ts,
                "diffable": diffable, "hunks": hunks, "decisions": {str(k): v for k, v in self.decisions.items()},
                "created": self.before == "", "mode": self.mode, "run_id": self.run_id, "committed": self.committed,
@@ -78,7 +81,6 @@ class ChangeStore:
         self.on_change = on_change
         self.run_active = run_active  # True while a factory run is going; blocks file-changing decisions on its records
         self._lock = threading.Lock()
-        self._path_locks: dict[str, threading.Lock] = {}
         self._path_locks: dict[str, threading.Lock] = {}
         self._records: list[ChangeRecord] = []
         self._next = 1
@@ -136,7 +138,7 @@ class ChangeStore:
             try:
                 self.on_change(rec)
             except Exception:  # noqa: BLE001
-                pass
+                return
 
     # ---- queries ----
     def list(self) -> list[ChangeRecord]:
@@ -153,7 +155,7 @@ class ChangeStore:
         raise FileError(404, "not_found", "no such change")
 
     # ---- decisions ----
-    def mark_committed(self, run_id: str, task_id: str, paths: list[str], sha: str) -> None:
+    def mark_committed(self, run_id: str, task_id: str, paths: builtins.list[str], sha: str) -> None:
         """Note that the factory committed these files for a task (the commit is never rewritten)."""
         wanted = set(paths)
         with self._lock:
@@ -165,7 +167,7 @@ class ChangeStore:
         with self._lock:
             records = list(self._records)
         return sum(1 for r in records if r.status() == "pending")
-    def accept_pending(self, ids: list[int] | None = None) -> list[ChangeRecord]:
+    def accept_pending(self, ids: builtins.list[int] | None = None) -> builtins.list[ChangeRecord]:
         """Accept every undecided hunk of the pending records (all of them, or the listed ids)."""
         with self._lock:
             targets = [r for r in self._records if r.status() == "pending" and (ids is None or r.id in ids)]
@@ -209,12 +211,12 @@ class ChangeStore:
         disk = _read_text(real) if real.exists() else None
         if disk != rec.current and not (disk is None and rec.current is None):
             raise FileError(409, "conflict", "the file changed since the agent wrote it")
-        new_text = apply_decisions(rec.before, rec.after, rejecting)
+        new_text: str | None = apply_decisions(rec.before, rec.after, rejecting)
         try:
             if rec.before == "" and rejecting and len(rejecting) == hunk_count and real.exists():
                 os.unlink(real)
                 new_text = None
-            elif new_text != disk:
+            elif new_text is not None and new_text != disk:
                 self.files.write_atomic(real, new_text.encode("utf-8"))
         except OSError as exc:
             raise FileError(500, "io_error", exc.strerror or "could not write file") from None

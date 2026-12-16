@@ -6,8 +6,8 @@ import os
 import re
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from agent import secrets
 from agent.changelog import ChangeLog
@@ -77,7 +77,7 @@ class AgentLoop:
         try:
             self.on_event(kind, data)
         except Exception:  # noqa: BLE001
-            pass
+            return
 
     def _cancelled(self) -> bool:
         return self.cancel is not None and self.cancel.is_set()

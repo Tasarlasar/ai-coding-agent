@@ -3,8 +3,8 @@ requires = ["setuptools>=62.3"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "agent-cli"
-version = "0.1.0"
-description = "A personal AI coding agent CLI (bring your own API key, any model)"
+version = "0.2.0"
+description = "Ciro, a local coding agent with optional specialist delegation and workspace search"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [{name = "Tasarlasar"}]
@@ -24,6 +24,7 @@ dependencies = ["litellm>=1.109.1,<2", "aiohttp>=3.9", "mcp>=2.3.0,<3", "httpx>=
 [project.optional-dependencies]
 dev = ["pytest"]
 [project.scripts]
+ciro = "agent.cli:main"
 agent = "agent.cli:main"
 [tool.setuptools]
 packages = ["agent", "agent.mcp", "agent.skills", "agent.skills_builtin",
@@ -42,4 +43,4 @@ packages = ["agent", "agent.mcp", "agent.skills", "agent.skills_builtin",
 "agent.skills_builtin.docs-update" = ["SKILL.md"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["blackbox: offline black-box factory run per stack (about 6 s each)"]
+markers = ["blackbox: offline black-box local goal run (about 6 s each)"]

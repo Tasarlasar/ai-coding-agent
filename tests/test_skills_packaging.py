@@ -1,7 +1,6 @@
 """msh-011: builtin skills load from the shipped package, and the wheel carries them."""
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -17,8 +16,7 @@ EXPECTED = ("code-review", "debug-loop-discipline", "docs-update", "git-commit-h
 
 
 def test_builtin_skills_present():
-    import agent.skills.loader as loader
-    registry = SkillRegistry(Path("/tmp") if not Path("/tmp").exists() else Path("/tmp"))
+    registry = SkillRegistry(Path("/tmp"))
     names = {s.name for s in registry.all()}
     assert set(EXPECTED) <= names
     for s in registry.all():
@@ -28,7 +26,7 @@ def test_builtin_skills_present():
 
 
 def test_builtin_skills_pass_validator():
-    import agent.skills.loader as loader
+    from agent.skills import loader
     from agent.skills.validator import validate_skill
     for skill in loader.load_skills(Path("/tmp")):
         if skill.name in EXPECTED:
@@ -55,13 +53,13 @@ def _build_wheel(tmp_path: Path) -> Path:
     out.mkdir()
     # the build needs setuptools in the running interpreter (a bare venv has none)
     proc = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "setuptools"],
-                          capture_output=True, text=True, timeout=300)
+                          capture_output=True, text=True, timeout=300, check=False)
     if proc.returncode != 0:
         pytest.fail(f"setuptools install failed:\n{proc.stdout}\n{proc.stderr}")
     proc = subprocess.run(
         [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
          "-w", str(out), str(source)],
-        capture_output=True, text=True, timeout=600)
+        capture_output=True, text=True, timeout=600, check=False)
     if proc.returncode != 0:
         pytest.fail(f"wheel build failed:\n{proc.stdout}\n{proc.stderr}")
     wheels = list(out.glob("*.whl"))
@@ -72,7 +70,10 @@ def _build_wheel(tmp_path: Path) -> Path:
 def test_wheel_contains_msh_packages(tmp_path):
     import zipfile
     wheel = _build_wheel(tmp_path)
-    names = set(zipfile.ZipFile(wheel).namelist())
+    with zipfile.ZipFile(wheel) as package:
+        names = set(package.namelist())
+        entries = package.read(next(n for n in names if n.endswith(".dist-info/entry_points.txt"))).decode()
+        assert "ciro = agent.cli:main" in entries and "agent = agent.cli:main" in entries
     assert "agent/factory/scheduler.py" not in names
     assert "agent/factory/graph.py" not in names
     for required in (
@@ -100,9 +101,9 @@ def test_wheel_imports_in_fresh_venv(tmp_path):
     py = vdir / "bin" / "python"
     proc = subprocess.run(
         [str(py), "-c",
-         "import sys; sys.path.insert(0, %r); "
+         (f"import sys; sys.path.insert(0, {str(wheel)!r}); "
          "import agent, agent.skills_builtin, agent.mcp, agent.skills, agent.hooks; "
-         "print('ok')" % str(wheel)],
-        capture_output=True, text=True, timeout=120)
+         "print('ok')")],
+        capture_output=True, text=True, timeout=120, check=False)
     assert proc.returncode == 0, proc.stderr
     assert "ok" in proc.stdout

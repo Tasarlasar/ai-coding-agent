@@ -1,10 +1,10 @@
 """Offline CLI verification with a fresh workspace per permission decision."""
-from pathlib import Path
 import json
 import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 
 def run_goal(allow):
@@ -16,7 +16,7 @@ def run_goal(allow):
         result = subprocess.run(
             [sys.executable, "-m", "agent", "factory", "demo", "--workspace", str(work), "--stub"],
             cwd=Path(__file__).resolve().parents[1], env=env, timeout=45,
-            input="a\n" if allow else "n\nn\n", capture_output=True, text=True)
+            input="a\n" if allow else "n\nn\n", capture_output=True, text=True, check=False)
         summaries = list(work.glob(".factory/runs/*/summary.json"))
         assert len(summaries) == 1, (result.stdout, result.stderr)
         summary = json.loads(summaries[0].read_text())

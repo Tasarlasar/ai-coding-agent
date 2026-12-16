@@ -1,5 +1,9 @@
 """Scripted end-to-end check with a stub provider (no network). Run: .venv/bin/python <this file>"""
-import json, os, subprocess, sys, tempfile
+import json
+import os
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,7 +23,7 @@ from agent.providers.fake import FakeProvider
 from agent.tools import build_tools
 from agent.workspace import Workspace
 
-results = []
+results: list[tuple[str, bool]] = []
 def check(name, ok, detail=""):
     results.append((name, ok))
     print(f"{'PASS' if ok else 'FAIL'}: {name} {detail}")
@@ -108,13 +112,14 @@ check("no shell command text in changelog", "SECRETCMD_12345" not in log and "ec
 
 # CLI without a directory
 env = {**os.environ, "PYTHONPATH": os.getcwd()}
-p = subprocess.run([sys.executable, "-m", "agent", "--model", "x"], input="", capture_output=True, text=True, env=env, cwd=tmp)
+p = subprocess.run([sys.executable, "-m", "agent", "--model", "x"], input="", capture_output=True, text=True, env=env, cwd=tmp, check=False)
 check("CLI exits without directory (EOF)", p.returncode == 1 and "Workspace directory (required)" in p.stdout, p.stdout[-80:])
-p = subprocess.run([sys.executable, "-m", "agent", "--model", "x"], input="/nonexistent_dir_xyz\nbuild something\n", capture_output=True, text=True, env=env, cwd=tmp)
+p = subprocess.run([sys.executable, "-m", "agent", "--model", "x"], input="/nonexistent_dir_xyz\nbuild something\n", capture_output=True, text=True, env=env, cwd=tmp, check=False)
 check("CLI rejects bad directory, never runs task", p.returncode == 1 and "does not exist" in p.stdout and "[task" not in p.stdout, p.stdout[-120:])
 
 from agent.factory.runner import FactoryRunner
 from agent.factory.stub_scripts import goal_script
+
 runner = FactoryRunner(Workspace.validate(str(W)), config.load_settings(W).settings,
                        FakeProvider(goal_script()), confirm=lambda _: "yes", session_allow=set())
 outcome = runner.run("create a demo")
@@ -124,9 +129,10 @@ check("unverified changes are reported", outcome.outcome == "unverified" and run
 check("no mandatory stages", all(not e.stage for e in runner.bus.since(0)))
 
 # msh presence: the three new subsystems import and expose their key APIs
-import agent.mcp as _mcp  # noqa: E402
-import agent.skills as _skills  # noqa: E402
-import agent.hooks as _hooks  # noqa: E402
+import agent.hooks as _hooks
+import agent.mcp as _mcp
+import agent.skills as _skills
+
 check("mcp package exposes client+registry",
       all(hasattr(_mcp, n) for n in ("MCPClient", "MCPRegistry", "MCPServerConfig", "MCPResult")),
       dir(_mcp))
@@ -137,7 +143,8 @@ check("hooks package exposes runner+events",
       all(hasattr(_hooks, n) for n in ("HookRunner", "HookConfig", "load_hooks", "HOOK_EVENTS",
                                        "build_payload")),
       dir(_hooks))
-from agent import config as _cfg  # noqa: E402
+from agent import config as _cfg
+
 _builtin_dir = ROOT / "agent" / "skills_builtin"
 _skill_names = sorted(p.name for p in _builtin_dir.iterdir() if (p / "SKILL.md").is_file())
 check("five builtin skills present", _skill_names == ["code-review", "debug-loop-discipline",
