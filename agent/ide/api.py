@@ -70,7 +70,6 @@ class Services:
             on_invoked=lambda info: self.hub.publish_ide("hook_invoked", **info))
         self.chat = ChatSession(self)
         self.factory = FactoryService(self)
-        self.files.on_user_change = self.factory.note_user_change
         self.changes.on_change = self._change_recorded
         self.terminal = TerminalManager(self)
 

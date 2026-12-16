@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import threading
 import pytest
-from agent.factory.stub_scripts import StubProviderFactory
 from agent.ide.changes import ChangeStore
 from agent.ide.files import FileError, FileService
 from agent.providers import Response, ToolCall
@@ -102,22 +101,23 @@ def test_parallel_wrapped_writes_to_different_files_are_all_recorded(store, tmp_
     assert all(r.before == "" and r.after == f"{r.path[1]}\n" for r in cs.list())
 # ---- integration: a real stub factory run through the IDE ----
 async def _factory_run(ws, send_data):
-    await send(ws, "factory.start", {"idea": "a text statistics tool", "yes_checkpoints": True, **send_data}, "f")
+    await send(ws, "factory.start", {"idea": "a text statistics tool", **send_data}, "f")
     await until(ws, is_event("run_finished"), 120)
     await until(ws, is_event("factory_idle"), 30)
 def test_supervised_factory_writes_become_reviewable_hunks_and_reject_reverts(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
             ws = await connect(s, base)
+            server.services.session_allow.add("write")
             await _factory_run(ws, {"review_mode": "supervised"})
             async with s.get(base + "/api/changes") as r:
                 changes = (await r.json())["changes"]
             roles = {c["role"] for c in changes}
-            assert {"Developer", "Tester", "Writer"} <= roles
+            assert {"primary", "coder"} <= roles
             bad = [c for c in changes if not (c["mode"] == "supervised" and c["status"] == "pending" and c["run_id"])]
             assert not bad, [(c["path"], c["status"], c["hunks"]) for c in bad]
             assert all(not c["path"].startswith((".factory", ".agent")) for c in changes)
-            dev = next(c for c in changes if c["role"] == "Developer")
+            dev = next(c for c in changes if c["role"] == "coder")
             root = server.config.workspace.root
             assert (root / dev["path"]).exists()
             # reject a created file after the run finished: it is removed, the rest stays
@@ -138,88 +138,12 @@ def test_auto_mode_factory_writes_are_recorded_but_not_pending(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
             ws = await connect(s, base)
+            server.services.session_allow.add("write")
             await _factory_run(ws, {"review_mode": "auto"})
             async with s.get(base + "/api/changes") as r:
                 changes = (await r.json())["changes"]
             assert changes and all(c["mode"] == "auto" and c["status"] == "applied" for c in changes)
             assert server.services.changes.pending_count() == 0
-    run(go())
-def test_reject_is_refused_while_the_run_is_still_going_and_parallel_ownership_holds(tmp_path):
-    release = threading.Event()
-    seen = threading.Event()
-    def hook(role, node):
-        if role == "Tester":                 # the Developers have written by now; hold the run open
-            seen.set()
-            release.wait(30)
-    async def go():
-        async with running(tmp_path, provider_factory=StubProviderFactory(before_call=hook)) as (server, s, base):
-            ws = await connect(s, base)
-            await send(ws, "factory.start", {"idea": "x", "yes_checkpoints": True, "review_mode": "supervised"}, "f")
-            for _ in range(600):
-                if seen.is_set():
-                    break
-                await asyncio.sleep(0.05)
-            assert seen.is_set()
-            # the Tester starts while Developers may still be writing (parallel
-            # pipeline); poll briefly for the first Developer change record
-            devs = []
-            for _ in range(600):
-                async with s.get(base + "/api/changes") as r:
-                    devs = [c for c in (await r.json())["changes"] if c["role"] == "Developer"]
-                if devs:
-                    break
-                await asyncio.sleep(0.05)
-            assert devs
-            async with s.post(f"{base}/api/changes/{devs[0]['id']}/hunks", json={"decisions": {"0": "reject"}},
-                              headers={"Origin": base}) as r:
-                assert r.status == 409 and (await r.json())["error"] == "run_active"
-            async with s.post(f"{base}/api/changes/{devs[0]['id']}/hunks", json={"decisions": {"0": "accept"}},
-                              headers={"Origin": base}) as r:
-                assert r.status == 200
-            release.set()
-            await until(ws, is_event("run_finished"), 120)
-            await until(ws, is_event("factory_idle"), 30)
-    run(go())
-def test_factory_wrapper_keeps_scopes_and_artifacts_out_of_the_review(tmp_path):
-    async def go():
-        async with running(tmp_path) as (server, s, base):
-            ws = await connect(s, base)
-            await _factory_run(ws, {})
-            async with s.get(base + "/api/changes") as r:
-                changes = (await r.json())["changes"]
-            by_role = {}
-            for c in changes:
-                by_role.setdefault(c["role"], []).append(c["path"])
-            assert all(p.startswith("tests/") for p in by_role["Tester"])
-            assert all(p.startswith("docs/") or p == "README.md" for p in by_role["Writer"])
-            assert not any(p.startswith("tests/") or p.startswith("docs/") for p in by_role["Developer"])
-            events = server.services.factory.runner.bus.since(0)
-            assert not [e for e in events if e.type == "scope_violation"]
-    run(go())
-@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
-def test_commit_is_marked_and_reject_leaves_history_alone(tmp_path):
-    async def go():
-        root = tmp_path / "ws"
-        root.mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        async with running(tmp_path) as (server, s, base):
-            server.services.factory  # settings: commit each task
-            from agent.factory.config import save_factory_setting
-            save_factory_setting("global", "git_commits", True, root)
-            ws = await connect(s, base)
-            await _factory_run(ws, {})
-            async with s.get(base + "/api/changes") as r:
-                changes = (await r.json())["changes"]
-            dev = [c for c in changes if c["role"] == "Developer"]
-            assert dev and all(c["committed"] for c in dev)
-            before = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout
-            async with s.post(f"{base}/api/changes/{dev[0]['id']}/hunks", json={"decisions": {"0": "reject"}},
-                              headers={"Origin": base}) as r:
-                assert r.status == 200
-            after = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout
-            assert before == after                       # history untouched
-            status = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True).stdout
-            assert dev[0]["path"] in status               # the revert is an uncommitted working-tree change
     run(go())
 # ---- chat honours the mode ----
 def test_chat_mode_decides_pending_or_applied(tmp_path):

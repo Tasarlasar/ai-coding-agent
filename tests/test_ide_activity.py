@@ -35,12 +35,13 @@ def test_activity_after_stub_factory_has_roles(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
             ws = await connect(s, base)
-            await send(ws, "factory.start", {"idea": "text stats", "yes_checkpoints": True})
+            server.services.session_allow.add("write")
+            await send(ws, "factory.start", {"idea": "demo"})
             await until(ws, is_event("factory_idle"))
             async with s.get(base + "/api/activity") as r:
                 entries = (await r.json())["entries"]
             roles = {e["role"] for e in entries}
-            assert {"Developer", "Tester", "Writer"} <= roles
-            async with s.get(base + "/api/activity", params={"role": "Tester"}) as r:
-                assert {e["role"] for e in (await r.json())["entries"]} == {"Tester"}
+            assert {"primary", "coder"} <= roles
+            async with s.get(base + "/api/activity", params={"role": "coder"}) as r:
+                assert {e["role"] for e in (await r.json())["entries"]} == {"coder"}
     run(go())

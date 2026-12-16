@@ -52,38 +52,6 @@ test('clip, history and countdown', () => {
   assert.equal(c.targetPath('ls -la'), '');
   assert.equal(c.answerLabel('always'), 'Always allowed this session');
 });
-test('tree statuses: waiting gate, aggregate stage status, active filter', () => {
-  const nodes = [
-    { id: 'requirements', stage: 'requirements', status: 'done', order: 1 },
-    { id: 'requirements:gate', stage: 'requirements', status: 'running', order: 2 },
-    { id: 'TASK-1', stage: 'coding', status: 'running', order: 3 },
-    { id: 'TASK-2', stage: 'coding', status: 'pending', order: 4 },
-    { id: 'tests', stage: 'testing', status: 'failed', order: 5 },
-  ];
-  const tree = f.buildTree(nodes, ['requirements', 'coding', 'testing', 'docs'], new Set(['requirements:gate']));
-  assert.equal(tree[0].status, 'waiting');
-  assert.equal(tree[0].nodes[1].status, 'waiting');
-  assert.equal(tree[1].status, 'running');
-  assert.equal(tree[2].status, 'failed');
-  assert.equal(tree[3].status, 'pending');
-  assert.deepEqual(f.buildTree(nodes, ['requirements', 'coding', 'testing', 'docs'], new Set(), true).map((s) => s.stage), ['requirements', 'coding', 'testing']);
-  assert.equal(f.stageStatus(['done', 'pending']), 'running');
-  assert.equal(f.stageStatus(['done', 'skipped']), 'done');
-});
-test('debug pill turns red at the limit', () => {
-  assert.deepEqual(f.debugPill({ round: 2, max: 5 }, 'running'), { text: 'Debug round 2/5', level: 'warn' });
-  assert.equal(f.debugPill({ round: 0, max: 5 }, 'running').level, 'ok');
-  assert.equal(f.debugPill({ round: 5, max: 5 }, 'debug_limit').level, 'err');
-  assert.equal(f.debugPill({ round: 5, max: 5 }, 'passed').level, 'warn');
-});
-test('metrics keep n/a and compute cost only with a price', () => {
-  const live = f.metricsView({ calls: 4, tokens: null, retries: 1 }, null);
-  assert.equal(live.tokens, null); assert.equal(live.cost, 'n/a'); assert.equal(live.passRate, 'n/a');
-  const sum = f.metricsView({ calls: { total: 3, per_role: { Developer: 3 } }, tokens: { total: 2000, per_role: { Developer: 2000 } }, wall_seconds: 75, tests: { pass_rate: 0.5 }, stage_seconds: { coding: 10, design: 5 } }, { default: 0.5 });
-  assert.equal(sum.cost, '$1.0000'); assert.equal(sum.wall, '1m 15s'); assert.equal(sum.passRate, '50%');
-  assert.deepEqual(sum.stages.map((s) => s.pct), [100, 50]);
-  assert.equal(f.metricsView({ tokens: { total: 5 } }, null).cost, 'n/a');
-});
 test('artifact ids, paths and links are validated', () => {
   assert.equal(f.artifactForId('REQ-3'), 'spec.md');
   assert.equal(f.artifactForId('foo'), null);
@@ -99,5 +67,5 @@ test('run controls follow the run state', () => {
   assert.equal(f.controls({ live: true, paused: true }).resume, true);
   assert.equal(f.canStart('  ', false), false); assert.equal(f.canStart('x', true), false); assert.equal(f.canStart('x', false), true);
   assert.equal(f.canStart('x'.repeat(4001), false), false);
-  assert.deepEqual(f.STACKS, ['auto', 'python-cli', 'python-api', 'static-web', 'node']);
+  assert.equal(f.runStatus('unverified', false), 'unverified');
 });

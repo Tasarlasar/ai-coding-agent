@@ -16,7 +16,7 @@ def test_settings_view_has_no_key_value_and_key_round_trip(tmp_path, monkeypatch
                 text = await r.text()
                 body = json.loads(text)
             assert body["key_set"] is True and "env-secret-value-1234" not in text
-            assert body["settings"]["permissions"]["write"] == "ask" and set(body["roles"]) >= {"Analyst", "Reviewer"}
+            assert body["settings"]["permissions"]["write"] == "ask" and "roles" not in body
             secret = "sk-test-0123456789abcdef"
             async with s.post(base + "/api/settings/api_key", json={"key": secret}, headers=h) as r:
                 assert r.status == 200 and secret not in await r.text()
@@ -50,15 +50,8 @@ def test_settings_save_scopes_and_validation(tmp_path):
             assert (await put("global", "permissions.write", "maybe"))[0] == 400
             assert (await put("global", "max_steps", 0))[0] == 400
             assert (await put("bogus", "max_steps", 5))[0] == 400
-            # factory keys
-            assert (await put("global", "factory.concurrency", 4))[0] == 200
-            assert (await put("global", "factory.roles.Developer.model", "dev-model"))[0] == 200
-            assert (await put("workspace", "factory.roles.Developer.model", "x"))[0] == 403
-            assert (await put("global", "factory.debug_max_rounds", 99))[0] == 400
-            async with s.get(base + "/api/settings") as r:
-                body = await r.json()
-            assert body["factory"]["concurrency"] == 4 and body["roles"]["Developer"]["effective_model"] == "dev-model"
-            assert body["factory"]["debug_max_rounds"] == 5
+            for key in ("factory.concurrency", "factory.roles.Developer.model", "factory.debug_max_rounds"):
+                assert (await put("global", key, 4))[0] == 400
     run(go())
 
 
@@ -80,7 +73,7 @@ def test_workspace_loosening_is_ignored_until_honored(tmp_path):
             async with s.post(base + "/api/settings/honor_loosening", json={"honor": "yes"}, headers={"Origin": base}) as r:
                 assert r.status == 400
     run(go())
-def test_per_role_and_numeric_fields_can_be_cleared_back_to_the_default(tmp_path):
+def test_numeric_fields_can_be_cleared_back_to_the_default(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
             h = {"Origin": base}
@@ -93,48 +86,24 @@ def test_per_role_and_numeric_fields_can_be_cleared_back_to_the_default(tmp_path
                     return await r.json()
             await put("global", "model", "global-model")
             await put("global", "api_base", "http://localhost:9/v1")
-            for key, val in (("model", "dev-model"), ("api_base", "http://localhost:8/v1"), ("api_key_env", "DEV_KEY"),
-                             ("max_steps", 30)):
-                assert (await put("global", f"factory.roles.Developer.{key}", val))[0] == 200
-            role = (await view())["roles"]["Developer"]
-            assert role["model"] == "dev-model" and role["api_base"] == "http://localhost:8/v1" and role["max_steps"] == 30
-            # clear each field: it falls back to the global value / role default
-            for key in ("model", "api_base", "api_key_env", "max_steps"):
-                assert (await put("global", f"factory.roles.Developer.{key}", None))[0] == 200, key
-            body = await view()
-            role = body["roles"]["Developer"]
-            assert role["model"] is None and role["api_base"] is None and role["api_key_env"] is None and role["max_steps"] is None
-            assert role["effective_model"] == "stub" and role["default_max_steps"] == 25  # the server override wins
-            raw = json.loads(config.global_config_path().read_text())
-            assert "roles" not in raw.get("factory", {}), raw          # empty containers are pruned
-            # numeric factory field and a base setting
-            await put("global", "factory.concurrency", 6)
             await put("global", "max_steps", 40)
-            assert (await put("global", "factory.concurrency", None))[0] == 200
+            assert (await view())["settings"]["max_steps"] == 40
             assert (await put("global", "max_steps", None))[0] == 200
-            body = await view()
-            assert body["factory"]["concurrency"] == 3 and body["settings"]["max_steps"] == 25
-            # workspace-level step limit can be cleared too, and unsetting something never set is fine
-            assert (await put("workspace", "factory.roles.Reviewer.max_steps", 20))[0] == 200
-            assert (await view())["roles"]["Reviewer"]["max_steps"] == 20
-            assert (await put("workspace", "factory.roles.Reviewer.max_steps", None))[0] == 200
-            assert (await view())["roles"]["Reviewer"]["max_steps"] is None
-            assert (await put("global", "factory.roles.Tester.model", None))[0] == 200
-            assert not (ws / ".agent" / "factory.json").read_text().strip().strip("{}").strip() if (ws / ".agent" / "factory.json").exists() else True
+            assert (await view())["settings"]["max_steps"] == 25
     run(go())
-def test_clear_role_field_with_delete_and_persist(tmp_path):
+def test_clear_endpoint_with_delete_and_persist(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
             h = {"Origin": base}
-            async with s.put(base + "/api/settings", json={"scope": "global", "key": "factory.roles.Developer.model", "value": "dev-model"}, headers=h) as r:
+            async with s.put(base + "/api/settings", json={"scope": "global", "key": "api_base", "value": "http://localhost:9988"}, headers=h) as r:
                 assert r.status == 200
-            async with s.delete(base + "/api/settings", params={"scope": "global", "key": "factory.roles.Developer.model"}, headers=h) as r:
+            async with s.delete(base + "/api/settings", params={"scope": "global", "key": "api_base"}, headers=h) as r:
                 body = await r.json()
-                assert r.status == 200 and body["settings"]["roles"]["Developer"]["model"] is None
+                assert r.status == 200 and body["settings"]["settings"]["api_base"] is None
             async with s.get(base + "/api/settings") as r:
-                assert (await r.json())["roles"]["Developer"]["model"] is None
-            assert "dev-model" not in config.global_config_path().read_text()
-            async with s.delete(base + "/api/settings", params={"scope": "workspace", "key": "factory.roles.Developer.model"}, headers=h) as r:
+                assert (await r.json())["settings"]["api_base"] is None
+            assert "localhost:9988" not in config.global_config_path().read_text()
+            async with s.delete(base + "/api/settings", params={"scope": "workspace", "key": "api_base"}, headers=h) as r:
                 assert r.status == 403
             async with s.delete(base + "/api/settings", params={"scope": "global", "key": "bogus"}, headers=h) as r:
                 assert r.status == 400

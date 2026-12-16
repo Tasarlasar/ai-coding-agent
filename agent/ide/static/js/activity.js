@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { $, clear, h, toast } from './dom.js';
 import { store } from './store.js';
 
-const ROLES = ['Analyst', 'Architect', 'Developer', 'Tester', 'Debugger', 'Writer', 'Reviewer'];
+const ROLES = ['primary', 'explorer', 'coder', 'reviewer'];
 let role = '';
 let run = '';
 
@@ -37,8 +37,8 @@ async function render() {
   }
   view.append(h('h3', { text: 'Runs' }));
   if (!res.runs.length) view.append(h('div', { class: 'muted', text: 'No factory runs yet.' }));
-  else view.append(h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['run', 'outcome', 'time (s)', 'debug rounds'].map((t) => h('th', { text: t })))),
-    h('tbody', {}, res.runs.map((r) => h('tr', {}, h('td', { text: r.run_id }), h('td', { text: r.state }), h('td', { text: r.wall_seconds ?? '' }), h('td', { text: r.debug_rounds ?? '' }))))));
+  else view.append(h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['run', 'outcome', 'time (s)', 'model calls'].map((t) => h('th', { text: t })))),
+    h('tbody', {}, res.runs.map((r) => h('tr', {}, h('td', { text: r.run_id }), h('td', { text: r.state }), h('td', { text: r.wall_seconds ?? '' }), h('td', { text: r.calls ?? '' }))))));
   renderHooks(view);
 }
 

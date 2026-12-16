@@ -1,6 +1,6 @@
-// Bottom "Factory" panel: run state, debug-round counter, pause/continue/stop and the live event log.
+// Bottom "Factory" panel: run state, pause/continue/stop and the live event log.
 import { clear, h } from '../dom.js';
-import { continueRun, debugPillEl, onFactoryChange, pauseRun, stopRun } from '../factory.js';
+import { continueRun, onFactoryChange, pauseRun, stopRun } from '../factory.js';
 import { controls, runStatus } from '../lib/factory-logic.js';
 import { store } from '../store.js';
 let host = null;
@@ -16,7 +16,7 @@ function render() {
   host.append(h('div', { class: 'fp-bar' },
     h('strong', { text: f.runId ? `run ${f.runId}` : 'No factory run' }),
     f.runId ? h('span', { class: 'muted', 'data-testid': 'fp-state', text: f.paused ? 'paused' : runStatus(f.state, f.live) === 'running' ? 'running' : f.state }) : null,
-    f.runId ? debugPillEl(f) : null, h('span', { class: 'spacer' }),
+    h('span', { class: 'spacer' }),
     h('button', { class: 'small', id: 'fp-pause', type: 'button', text: 'Pause', disabled: !ctl.pause, onclick: pauseRun }),
     h('button', { class: 'small', id: 'fp-continue', type: 'button', text: 'Continue', disabled: !ctl.resume, onclick: continueRun }),
     h('button', { class: 'small', id: 'fp-stop', type: 'button', text: 'Stop', disabled: !ctl.stop, onclick: stopRun })));

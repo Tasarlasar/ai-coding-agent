@@ -147,7 +147,7 @@ def test_factory_run_id_validation_and_artifacts(tmp_path):
                     assert r.status in (400, 404), name
             async with s.get(f"{base}/api/factory/runs/{rid}") as r:
                 snap = await r.json()
-                assert r.status == 200 and snap["run_id"] == rid and snap["nodes"]
+                assert r.status == 200 and snap["run_id"] == rid and snap["trace"] == []
             async with s.get(base + "/api/factory/runs") as r:
                 assert [x["run_id"] for x in (await r.json())["runs"]] == [rid]
     run(go())

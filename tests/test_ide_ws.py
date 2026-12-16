@@ -164,39 +164,19 @@ def test_ws_rejects_missing_cookie_and_origin(tmp_path):
     run(go())
 
 
-def test_factory_stub_run_over_ws_with_checkpoint_round_trip(tmp_path):
+def test_factory_goal_with_delegation_and_trace(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
+            server.services.session_allow.add("write")
             ws = await connect(s, base)
-            await send(ws, "factory.start", {"idea": "a text statistics tool"}, "f")
-            ack = await until(ws, lambda f: f.get("id") == "f")
-            run_id = ack[-1]["run_id"]
-            frames = list(ack)
-            approved = []
-            while True:
-                part = await until(ws, lambda f: f["kind"] == "event" and f["event"]["type"] in ("checkpoint_requested", "run_finished"))
-                frames += part
-                ev = part[-1]["event"]
-                if ev["type"] == "run_finished":
-                    break
-                approved.append(ev["stage"])
-                snap_before = server.services.factory.pending_checkpoints()
-                assert snap_before and snap_before[0]["checkpoint_id"] == ev["data"]["checkpoint_id"]
-                await send(ws, "checkpoint.resolve", {"checkpoint_id": ev["data"]["checkpoint_id"], "action": "approve"}, "k")
-            assert approved == ["requirements", "design"]
-            types = event_types(frames)
-            assert "graph_updated" in types and "stage_started" in types and "metrics" in types
-            assert frames[-1]["event"]["data"]["outcome"] == "passed"
-            await until(ws, is_event("factory_idle"))
-            async with s.get(f"{base}/api/factory/runs/{run_id}") as r:
-                snap = await r.json()
-            assert snap["state"] == "passed" and snap["debug"]["max"] == 5
-            assert snap["metrics"]["calls"]["total"] > 0 and snap["artifacts"]
-            async with s.get(f"{base}/api/factory/runs/{run_id}/artifact", params={"name": "spec.md"}) as r:
-                assert r.status == 200
-            # no change records for .factory files; project files only
-            async with s.get(base + "/api/changes") as r:
-                assert all(not c["path"].startswith(".factory") for c in (await r.json())["changes"])
-            live = server.services.factory.snapshot()
-            assert live["state"] == "passed" and live["live"] is False and live["nodes"]
+            await send(ws, "factory.start", {"idea": "demo", "mode": "interactive"}, "f")
+            frames = await until(ws, is_event("factory_idle"))
+            events = [f["event"] for f in frames if f["kind"] == "event"]
+            assert [e["role"] for e in events if e["type"] == "agent_started"] == ["primary", "explorer", "coder"]
+            snap = server.services.factory.snapshot()
+            assert snap["state"] == "unverified" and snap["mode"] == "interactive"
+            async with s.get(base + "/api/factory/runs/" + snap["run_id"]) as r:
+                saved = await r.json()
+                assert saved["trace"] == snap["trace"] and saved["answer"] == snap["answer"]
+                assert saved["artifacts"] == [] and saved["metrics"]["calls"] == 8
     run(go())

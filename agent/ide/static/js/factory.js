@@ -1,268 +1,112 @@
-// Factory view: idea, stack, run controls, live pipeline graph, stage/task tree, checkpoints, debug counter, metrics, artifacts.
-// Pure helpers are in lib/factory-logic.js; the bottom Factory/Output panels subscribe through onFactoryChange.
+// Local goal sessions. Only display actions the model actually took.
 import { api } from './api.js';
-import { $, clear, confirmBox, fmtTokens, h, toast } from './dom.js';
-import { openArtifactTab } from './editor.js';
-import { drawGraph } from './graph.js';
-import { MAX_IDEA, STACKS, STATUS_ICON, artifactPath, artifactsForNode, buildTree, canStart, checkpointText, controls, debugPill, metricsView, runStatus } from './lib/factory-logic.js';
-import { normalizeMode } from './review.js';
+import { $, clear, h, toast } from './dom.js';
+import { canStart, controls, MAX_IDEA } from './lib/factory-logic.js';
 import { appendOutput } from './services/output.js';
-import { icon } from './services/icons.js';
 import { app, store } from './store.js';
-let idea = '';
-let opts = { concurrency: 3, debug_rounds: 5, yes: false, stack: 'auto', activeOnly: false };
-let artifacts = [];
-let scheduled = false;
-let resumable = [];
+
 const listeners = new Set();
-const BORING = new Set(['tool_call', 'tool_result', 'context_usage', 'agent_message', 'step', 'usage']);
-const fstate = () => store.get().factory;
-function patch(p) { store.set({ factory: { ...fstate(), ...p } }); notify(); }
-function notify() { listeners.forEach((fn) => fn(fstate())); }
+const state = () => store.get().factory;
+let side = null;
+let goal = '';
+let mode = 'autonomous';
 export function onFactoryChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-export const factoryOptions = () => opts;
-function log(line) {
-  patch({ log: [...fstate().log, line].slice(-200) });
-  appendOutput('Factory', line);
+function patch(data) {
+  store.set({ factory: { ...state(), ...data } });
+  listeners.forEach(fn => fn(state()));
+  if (store.get().view === 'factory') renderFactoryView();
 }
-export async function refreshArtifacts() {
-  const id = fstate().runId;
-  if (!id) return;
-  try { artifacts = (await api.run(id)).artifacts || []; } catch (e) { /* run directory may not exist yet */ }
-  scheduleRender();
+function log(line) {
+  patch({ log: [...state().log, line].slice(-200) });
+  appendOutput('Factory', line);
 }
 export function applySnapshot(snap) {
   if (!snap) return;
-  patch({ runId: snap.run_id, state: snap.state, stages: snap.stages || fstate().stages, nodes: snap.nodes || [],
-    checkpoints: snap.pending_checkpoints || [], debug: snap.debug || fstate().debug, metrics: snap.summary || snap.metrics || null,
-    live: Boolean(snap.live), paused: Boolean(snap.paused) });
-  refreshArtifacts();
+  patch({ runId: snap.run_id, state: snap.state, live: Boolean(snap.live), paused: Boolean(snap.paused),
+    metrics: snap.metrics, log: snap.trace || [], answer: snap.answer || '', title: snap.metrics?.idea || snap.idea || '' });
 }
 export function onFactoryEvent(ev) {
   const d = ev.data || {};
-  const stamp = (ev.ts || '').slice(11, 19);
-  switch (ev.type) {
-    case 'run_started': patch({ runId: ev.run_id, state: 'running', live: true, paused: false, nodes: [], checkpoints: [], log: [], stages: d.stages || [], metrics: null, debug: { round: 0, max: fstate().debug.max } }); artifacts = []; log(`${stamp} run started`); break;
-    case 'graph_updated': patch({ nodes: d.nodes || [] }); break;
-    case 'stage_started': log(`${stamp} stage ${ev.stage} started`); break;
-    case 'stage_finished': log(`${stamp} stage ${ev.stage} ${d.status || 'finished'}`); refreshArtifacts(); break;
-    case 'agent_started': log(`${stamp} ${ev.role} started ${ev.task_id}`); break;
-    case 'agent_finished': log(`${stamp} ${ev.task_id} ${d.ok ? 'done' : 'failed'}`); break;
-    case 'validation': if (!d.ok) log(`${stamp} validation ${ev.stage}: ${(d.problems || []).length} problem(s), correction requested`); break;
-    case 'review': log(`${stamp} review ${ev.stage}: ${d.verdict}`); break;
-    case 'debug_round': patch({ debug: { round: d.round, max: d.max } }); if (!d.retested) log(`${stamp} debug round ${d.round}/${d.max}`); break;
-    case 'test_run': log(`${stamp} tests ${d.passed ? 'passed' : 'failed'}`); break;
-    case 'run_paused': patch({ paused: true }); log(`${stamp} paused: running steps finish, no new ones start`); break;
-    case 'run_resumed': patch({ paused: false }); log(`${stamp} continued`); break;
-    case 'checkpoint_requested':
-      if (!d.auto) { patch({ checkpoints: [...fstate().checkpoints.filter((c) => c.checkpoint_id !== d.checkpoint_id), { checkpoint_id: d.checkpoint_id, stage: ev.stage, artifacts: d.artifacts, summary: d.summary, can_reject: d.can_reject }], state: 'waiting_checkpoint' }); log(`${stamp} waiting for your approval: ${ev.stage}`); refreshArtifacts(); }
-      break;
-    case 'checkpoint_resolved': patch({ checkpoints: fstate().checkpoints.filter((c) => c.checkpoint_id !== d.checkpoint_id), state: 'running' }); log(`${stamp} checkpoint ${ev.stage}: ${d.action}`); break;
-    case 'metrics': patch({ metrics: { ...(fstate().metrics || {}), ...d.totals } }); store.set({ usage: { ...store.get().usage, run_tokens: d.totals && d.totals.tokens } }); break;
-    case 'backoff': log(`${stamp} rate limited, retry ${d.attempt} in ${d.delay_s}s`); break;
-    case 'scope_violation': log(`${stamp} scope violation: ${d.path} (${d.via})`); break;
-    case 'warning': case 'error': log(`${stamp} ${ev.type}: ${d.message}`); break;
-    case 'run_finished': patch({ state: d.outcome || d.state, live: false, paused: false, checkpoints: [] }); log(`${stamp} run finished: ${d.outcome}`); refreshArtifacts(); loadFinalMetrics(); break;
-    case 'factory_idle': patch({ live: false, paused: false }); loadFinalMetrics(); break;
-    default: break;
+  if (ev.type === 'run_started') {
+    patch({ runId: ev.run_id, title: d.idea, live: true, paused: false, state: 'running', log: [], answer: '', metrics: null });
+    log('Run started · ' + d.mode + ' · ' + d.idea);
+    return;
   }
-  if (!BORING.has(ev.type)) scheduleRender();
+  if (state().runId !== ev.run_id) return;
+  switch (ev.type) {
+    case 'agent_started': log(ev.role + ' started'); break;
+    case 'agent_finished': log(ev.role + ' · ' + d.outcome); break;
+    case 'observation': log(d.line); break;
+    case 'answer': patch({ answer: d.text }); break;
+    case 'warning': case 'error': log(d.message); break;
+    case 'metrics': patch({ metrics: d }); break;
+    case 'run_paused': patch({ paused: true }); break;
+    case 'run_resumed': patch({ paused: false }); break;
+    case 'run_finished':
+      patch({ state: d.outcome, live: false, paused: false });
+      log('Run finished · ' + d.outcome + (d.last_exit ? ' · ' + d.last_exit : ''));
+      refreshRuns();
+      break;
+    case 'factory_idle': patch({ live: false }); break;
+  }
 }
-async function loadFinalMetrics() {
-  const id = fstate().runId;
-  if (!id) return;
-  try {
-    const snap = await api.run(id);
-    patch({ metrics: snap.metrics || fstate().metrics, debug: snap.debug || fstate().debug, nodes: snap.nodes.length ? snap.nodes : fstate().nodes });
-  } catch (e) { /* keep the live values */ }
+
+const send = (type, data) => app.ws.send(type, data).catch(e => toast(e.message, 'error'));
+export function startRun() {
+  if (canStart(goal, state().live)) return send('factory.start', { idea: goal.trim(), mode, review_mode: store.get().reviewMode });
 }
-function scheduleRender() {
-  if (scheduled) return;
-  scheduled = true;
-  requestAnimationFrame(() => { scheduled = false; if (store.get().view === 'factory') renderFactoryView(); renderRuns(); });
-}
-// ---- commands ----
-const wsCall = (type, data) => app.ws.send(type, data).catch((e) => { toast(e.code === 'busy' ? 'Another task is running. Stop it first.' : e.message, 'error'); });
-export async function startRun() {
-  if (!canStart(idea, fstate().live)) return;
-  await wsCall('factory.start', { idea: idea.trim(), concurrency: opts.concurrency, debug_rounds: opts.debug_rounds, yes_checkpoints: opts.yes, stack: opts.stack, review_mode: store.get().reviewMode });
-}
-// Iterate: the text box holds a change request for the project in this workspace (latest finished run).
-export async function iterateRun() {
-  if (!canStart(idea, fstate().live)) return;
-  await wsCall('factory.start', { change_request: idea.trim(), concurrency: opts.concurrency, debug_rounds: opts.debug_rounds, yes_checkpoints: opts.yes, review_mode: store.get().reviewMode });
-}
-export const stopRun = () => wsCall('factory.stop', {});
-export const pauseRun = () => wsCall('factory.pause', { paused: true });
-export const continueRun = () => wsCall('factory.pause', { paused: false });
-export async function resumeRun(id) { await wsCall('factory.resume', { run_id: id, review_mode: store.get().reviewMode }); }
-export async function resolveCheckpoint(c, action, note = '') {
-  try { await app.ws.send('checkpoint.resolve', { checkpoint_id: c.checkpoint_id, action, note }); }
-  catch (e) { toast(e.message, 'error'); }
-}
-export function openArtifact(name, scrollId) {
-  const id = fstate().runId;
-  const path = id && artifactPath(id, name);
-  if (path) openArtifactTab(path, scrollId);
-}
-// ---- pieces ----
-function statusIcon(status, size = 14) {
-  const el = icon(STATUS_ICON[status] || 'clock', size);
-  el.classList.add('st', `st-${status}`);
-  el.setAttribute('aria-label', status);
-  return el;
-}
-function checkpointCard(c) {
-  const note = h('input', { type: 'text', class: 'cp-note', placeholder: 'Why reject? (required)', style: 'flex:1' });
-  return h('div', { class: 'card amber', 'data-testid': 'checkpoint' },
-    h('strong', { text: `Approval needed after ${c.stage}` }), h('div', { text: c.summary }),
-    h('div', { style: 'margin:6px 0' }, ...(c.artifacts || []).map((a) => h('button', { class: 'small', style: 'margin-right:6px', text: a, onclick: () => openArtifact(a) }))),
-    h('div', { class: 'row' }, h('button', { class: 'primary cp-approve', text: 'Approve', onclick: () => resolveCheckpoint(c, 'approve') }),
-      c.can_reject ? [note, h('button', { class: 'ghost cp-reject', text: 'Reject with note', onclick: () => { if (!note.value.trim()) { toast('Write a note so the agent knows what to change.', 'info', 3000); note.focus(); return; } resolveCheckpoint(c, 'reject', note.value); } })] : h('span', { class: 'muted', text: 'revision limit reached' }),
-      h('button', { class: 'danger', text: 'Abort run', onclick: async () => { if (await confirmBox('Abort the run?', 'The run stops and keeps its files.', 'Abort', true)) resolveCheckpoint(c, 'abort'); } })));
-}
-export function debugPillEl(f) {
-  const p = debugPill(f.debug, f.state);
-  return h('span', { class: `dbg dbg-${p.level}`, 'data-testid': 'debug-counter', title: 'Debug loop rounds used / limit', text: p.text });
-}
-function metricsPanel(f) {
-  const v = metricsView(f.metrics, store.get().settings && store.get().settings.price_per_1k_tokens);
-  const box = h('div', { class: 'metrics', 'data-testid': 'metrics' },
-    h('div', { class: 'kv' }, h('div', { text: `time: ${v.wall}` }), h('div', { text: `calls: ${v.calls}` }), h('div', { text: `tokens: ${fmtTokens(v.tokens)}` }),
-      h('div', { text: `retries: ${v.retries}` }), h('div', { text: `test pass rate: ${v.passRate}` }), h('div', { text: `cost: ${v.cost}` })));
-  const roles = Object.entries(v.perRole);
-  if (roles.length) box.append(h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['role', 'calls', 'tokens'].map((t) => h('th', { text: t })))),
-    h('tbody', {}, roles.map(([r, x]) => h('tr', {}, h('td', { text: r }), h('td', { text: x.calls }), h('td', { text: fmtTokens(x.tokens) }))))));
-  if (v.stages.length) box.append(h('div', { class: 'bars' }, ...v.stages.map((s) => h('div', { class: 'bar-row' }, h('span', { class: 'bar-name', text: s.stage }),
-    h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: `width:${s.pct}%` })), h('span', { class: 'muted', text: `${s.seconds}s` })))));
-  return box;
-}
-// ---- center view ----
+export const stopRun = () => send('factory.stop', {});
+export const pauseRun = () => send('factory.pause', { paused: true });
+export const continueRun = () => send('factory.pause', { paused: false });
+
 export function renderFactoryView() {
   const view = $('#view');
-  if (store.get().view !== 'factory') return;
-  const f = fstate();
+  const f = state();
   const ctl = controls(f);
-  const active = document.activeElement;
-  const keepFocus = active && view.contains(active) && active.id ? active.id : null;
-  const caret = keepFocus === 'idea' ? active.selectionStart : null;
+  const box = h('textarea', { id: 'idea', rows: 3, maxLength: MAX_IDEA, style: 'width:100%',
+    value: goal, disabled: f.live, placeholder: 'Describe the outcome you want and how to check it.',
+    'aria-label': 'Goal', oninput: e => { goal = e.target.value; $('#factory-start').disabled = !canStart(goal, f.live); } });
+  const choices = (label, values, current, onChange) => h('label', { text: label + ' ' },
+    h('select', { disabled: f.live, 'aria-label': label, onchange: e => onChange(e.target.value) },
+      ...values.map(v => h('option', { text: v, value: v, selected: current === v }))));
+  const button = (id, text, onclick, enabled) => h('button', { id: 'factory-' + id, text, onclick,
+    class: id === 'start' ? 'primary' : 'ghost', disabled: !enabled });
   clear(view);
   view.classList.add('view');
-  const counter = h('span', { class: 'muted', id: 'idea-count', text: `${idea.length}/${MAX_IDEA}` });
-  const ideaBox = h('textarea', { id: 'idea', rows: 3, maxLength: MAX_IDEA, style: 'width:100%', 'aria-label': 'Project idea', placeholder: 'What should the factory build? e.g. a command line tool that counts words in a text file', value: idea,
-    oninput: (e) => { idea = e.target.value; counter.textContent = `${idea.length}/${MAX_IDEA}`; const b = $('#factory-start'); if (b) b.disabled = !canStart(idea, fstate().live); const it = $('#factory-iterate'); if (it) it.disabled = !canStart(idea, fstate().live); } });
-  const num = (key, min, max, label) => h('label', { text: `${label} ` }, h('input', { type: 'number', min, max, value: opts[key], style: 'width:60px', onchange: (e) => { opts[key] = Math.min(max, Math.max(min, Number(e.target.value) || min)); e.target.value = opts[key]; } }));
-  view.append(h('h2', { text: 'Software factory' }),
-    h('div', { class: 'card' }, ideaBox, h('div', { class: 'row' }, h('span', { class: 'spacer' }), counter),
-      h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' },
-        h('label', { text: 'stack ' }, h('select', { id: 'factory-stack', title: 'Technology the Architect should target. auto lets the Architect choose.', onchange: (e) => { opts.stack = e.target.value; } },
-          ...STACKS.map((s) => h('option', { value: s, text: s, selected: opts.stack === s })))),
-        num('concurrency', 1, 8, 'parallel agents'), num('debug_rounds', 1, 20, 'debug rounds'),
-        h('label', { text: 'review ', title: 'Supervised: file changes wait in the Changes panel for accept/reject (reject reverts the file). Auto: applied and listed.' },
-          h('select', { id: 'factory-review', onchange: (e) => store.set({ reviewMode: normalizeMode(e.target.value) }) },
-            h('option', { value: 'supervised', text: 'Supervised', selected: store.get().reviewMode === 'supervised' }),
-            h('option', { value: 'auto', text: 'Auto', selected: store.get().reviewMode === 'auto' }))),
-        h('label', {}, h('input', { type: 'checkbox', id: 'factory-yes', checked: opts.yes, onchange: (e) => { opts.yes = e.target.checked; } }), ' auto-approve checkpoints')),
-      h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' },
-        h('button', { class: 'primary', id: 'factory-start', type: 'button', disabled: !canStart(idea, f.live), onclick: startRun }, icon('play', 12), ' Start run'),
-        h('button', { class: 'ghost', id: 'factory-iterate', type: 'button', title: 'Treat the text as a change request for the project already built here: only the affected tasks, tests and docs are redone.', disabled: !canStart(idea, f.live), onclick: iterateRun }, icon('play', 12), ' Iterate'),
-        h('button', { class: 'ghost', id: 'factory-pause', type: 'button', disabled: !ctl.pause, onclick: pauseRun }, icon('pause', 12), ' Pause'),
-        h('button', { class: 'ghost', id: 'factory-continue', type: 'button', disabled: !ctl.resume, onclick: continueRun }, icon('play', 12), ' Continue'),
-        h('button', { class: 'danger', id: 'factory-stop', type: 'button', disabled: !ctl.stop, onclick: stopRun }, icon('stop', 12), ' Stop'),
-        h('span', { class: 'spacer' }),
-        resumeControl(f))));
-  if (!f.runId) {
-    view.append(h('div', { class: 'empty' }, h('h2', { text: 'No run yet' }), h('div', { text: 'Describe a project above and start a run, or open an earlier run from the list on the left.' })));
-  } else {
-    view.append(h('div', { class: 'run-head' }, statusIcon(runStatus(f.state, f.live)), h('strong', { text: `run ${f.runId}` }), h('span', { 'data-testid': 'run-state', text: `state: ${f.paused ? 'paused' : f.state}` }), debugPillEl(f)));
-    f.checkpoints.forEach((c) => view.append(checkpointCard(c)));
-    const awaiting = new Set(f.checkpoints.map((c) => `${c.stage}:gate`));
-    view.append(h('h3', { text: 'Pipeline' }), f.nodes.length ? drawGraph(f.nodes, f.stages, awaiting, (n) => { const a = artifactsForNode(n)[0]; if (a) openArtifact(a); }) : h('div', { class: 'muted', text: 'Waiting for the pipeline graph...' }),
-      h('div', { class: 'legend muted' }, ...['pending', 'running', 'done', 'failed', 'skipped', 'awaiting'].map((s) => [h('span', { class: `s-${s}` }), s])));
-    view.append(h('h3', { text: 'Metrics' }), metricsPanel(f));
-    if (artifacts.length) view.append(h('h3', { text: 'Artifacts (read-only)' }), h('div', { class: 'artifacts' }, ...artifacts.map((a) => h('button', { class: 'small', style: 'margin:2px 6px 2px 0', text: a, onclick: () => openArtifact(a) }))));
-  }
-  if (keepFocus) { const el = document.getElementById(keepFocus); if (el) { el.focus(); if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret); } }
+  view.append(h('h2', { text: 'Local coding agent' }),
+    h('div', { class: 'card' }, h('p', { class: 'muted', text: store.get().workspace.stub ? 'Scripted demo' : 'Qwen3 4B Instruct · Local · One model shared by all agents' }),
+      box, h('div', { class: 'row', style: 'flex-wrap:wrap;margin-top:10px' },
+        choices('Mode', ['interactive', 'autonomous'], mode, v => { mode = v; }),
+        choices('Change review', ['supervised', 'auto'], store.get().reviewMode, v => store.set({ reviewMode: v })),
+        !f.live ? button('start', 'Start goal', startRun, canStart(goal, false)) : [
+          f.paused ? button('continue', 'Continue', continueRun, ctl.resume) : button('pause', 'Pause', pauseRun, ctl.pause),
+          button('stop', 'Stop', stopRun, ctl.stop)]),
+      h('p', { class: 'muted', text: 'Autonomous mode can revisit failed checks. Tool permissions always apply. Pause takes effect before the next model call.' })));
+  if (!f.runId) return;
+  view.append(h('h3', { text: (f.paused ? 'Paused' : f.state) + (f.title ? ' · ' + f.title : '') }),
+    h('div', { class: 'muted', 'data-testid': 'metrics', text: (f.metrics?.calls || 0) + ' calls · ' + (f.metrics?.tokens || 0) + ' tokens' }),
+    h('div', { class: 'card', style: 'white-space:pre-wrap;overflow-wrap:anywhere',
+      text: f.answer || f.log.at(-1) || 'Waiting for local inference…' }),
+    h('details', { open: f.live }, h('summary', { text: 'Action history' }),
+      h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere', text: f.log.join('\n') })));
 }
-function resumeControl(f) {
-  const list = resumable.filter((r) => r.run_id !== f.runId || !f.live);
-  if (!list.length) return h('span', { class: 'muted', text: 'no unfinished runs to resume' });
-  const sel = h('select', { id: 'factory-resume-run', 'aria-label': 'Run to resume' }, ...list.map((r) => h('option', { value: r.run_id, text: `${r.run_id} (${r.state})` })));
-  return h('span', { class: 'row' }, sel, h('button', { class: 'ghost', id: 'factory-resume', type: 'button', disabled: f.live, text: 'Resume run', onclick: () => resumeRun(sel.value) }));
+
+async function refreshRuns() {
+  if (!side) return;
+  try {
+    const runs = (await api.runs()).runs;
+    if (!side) return;
+    clear(side);
+    side.append(h('div', { class: 'side-head', text: 'Goal history' }));
+    for (const r of runs) side.append(h('button', { class: 'list-item', text: r.state + ' · ' + (r.idea || r.run_id),
+      onclick: async () => {
+        if (state().live) return;
+        try {
+          const snap = await api.run(r.run_id);
+          if (!state().live) applySnapshot(snap);
+        } catch (e) { toast(e.message, 'error'); }
+      } }));
+  } catch (e) { toast(e.message, 'error'); }
 }
-// ---- side bar: runs and the stage/task tree ----
-let sideHost = null;
-let runsBox = null;
-let treeBox = null;
-let unsub = null;
-function renderTree() {
-  if (!treeBox) return;
-  const f = fstate();
-  clear(treeBox);
-  treeBox.append(h('div', { class: 'side-head' }, h('span', { text: 'Pipeline' }), h('span', { class: 'spacer' }),
-    h('button', { class: 'small', id: 'factory-dashboard', type: 'button', text: 'Dashboard', title: 'Show the factory dashboard in the editor area', onclick: () => { $('#view').classList.remove('hidden'); renderFactoryView(); } }),
-    h('label', { class: 'muted tree-filter', title: 'Show only stages that are running, waiting or failed' }, h('input', { type: 'checkbox', id: 'tree-active', checked: opts.activeOnly, onchange: (e) => { opts.activeOnly = e.target.checked; renderTree(); } }), ' Active only')));
-  if (!f.runId) { treeBox.append(h('div', { class: 'muted', style: 'padding:0 14px', text: 'Start or open a run to see its stages and tasks.' })); return; }
-  const awaiting = new Set(f.checkpoints.map((c) => `${c.stage}:gate`));
-  const tree = buildTree(f.nodes, f.stages, awaiting, opts.activeOnly);
-  treeBox.append(h('div', { class: 'tr-run', 'data-testid': 'tree-run' }, statusIcon(runStatus(f.state, f.live)), h('strong', { text: f.runId })));
-  if (!tree.length) treeBox.append(h('div', { class: 'muted', style: 'padding:0 14px', text: opts.activeOnly ? 'Nothing active right now.' : 'Waiting for the pipeline...' }));
-  for (const st of tree) {
-    const open = !['done', 'skipped'].includes(st.status) || !opts.activeOnly;
-    const rows = h('div', { class: 'tr-nodes' }, ...st.nodes.map((n) => nodeRow(n)));
-    const head = h('div', { class: 'tr-stage', 'data-stage': st.stage, 'data-status': st.status, role: 'button', tabindex: 0, 'aria-expanded': String(open),
-      onclick: () => { const hide = rows.classList.toggle('hidden'); head.setAttribute('aria-expanded', String(!hide)); } }, statusIcon(st.status), h('span', { text: st.stage }), h('span', { class: 'spacer' }), h('span', { class: 'muted', text: `${st.nodes.filter((n) => n.status === 'done').length}/${st.nodes.length}` }));
-    if (!open) rows.classList.add('hidden');
-    treeBox.append(head, rows);
-  }
-}
-function nodeRow(n) {
-  const row = h('div', { class: 'tr-node', 'data-node': n.id, 'data-status': n.status, tabindex: 0, title: n.owns && n.owns.length ? `owns: ${n.owns.join(', ')}` : n.id,
-    onclick: () => { const a = artifactsForNode(n)[0]; if (a) openArtifact(a); },
-    oncontextmenu: (e) => { e.preventDefault(); nodeMenu(e, n); } },
-  statusIcon(n.status, 12), h('span', { class: 'tr-id', text: n.id }), h('span', { class: 'role-badge', text: n.role || 'runtime' }),
-  n.model ? h('span', { class: 'muted', text: n.model }) : null,
-  n.seconds != null ? h('span', { class: 'muted', text: `${n.seconds}s` }) : null);
-  if (n.id.startsWith('TASK') && n.owns && n.owns.length) row.append(h('div', { class: 'tr-owns muted', text: n.owns.join(', ') }));
-  return row;
-}
-async function nodeMenu(e, n) {
-  const m = await import('./shell/menu.js');
-  const items = [
-    { label: 'Open artifact', onClick: () => { const a = artifactsForNode(n)[0]; if (a) openArtifact(a); else toast('This node has no artifact.', 'info', 2500); } },
-    { label: 'Open agent activity', onClick: () => app.setView('activity') },
-    { label: 'Copy ID', onClick: () => navigator.clipboard && navigator.clipboard.writeText(n.id) },
-  ];
-  m.showMenu(e.clientX, e.clientY, items);
-}
-export async function renderRuns() {
-  if (!runsBox || store.get().view !== 'factory') return;
-  let runs = [];
-  try { runs = (await api.runs()).runs; } catch (e) { return; }
-  resumable = runs.filter((r) => !['passed', 'running', 'idle', 'unknown'].includes(r.state));
-  if (!runsBox) return;
-  clear(runsBox);
-  runsBox.append(h('div', { class: 'side-head', text: 'Runs' }));
-  if (!runs.length) runsBox.append(h('div', { class: 'empty', text: 'No runs yet.' }));
-  for (const r of runs) {
-    runsBox.append(h('div', { class: 'list-item run-item', 'data-run': r.run_id, onclick: async () => {
-      try { const snap = await api.run(r.run_id); applySnapshot({ ...snap, live: store.get().factory.live && snap.run_id === store.get().factory.runId }); store.set({}); renderFactoryView(); }
-      catch (e) { toast(e.message, 'error'); }
-    } }, h('div', { class: 'row' }, statusIcon(runStatus(r.state, false)), h('strong', { text: r.run_id }), h('span', { class: `outcome outcome-${r.state}`, text: r.state })),
-    h('div', { class: 'muted', text: r.idea ? r.idea.slice(0, 50) : '' })));
-  }
-}
-export function mountFactorySide(el) {
-  sideHost = el;
-  runsBox = h('div', { class: 'runs-box' });
-  treeBox = h('div', { class: 'tree-box' });
-  el.append(treeBox, runsBox);
-  renderTree();
-  renderRuns();
-  let queued = false;
-  unsub = onFactoryChange(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (sideHost) renderTree(); }); });
-}
-export function unmountFactorySide() {
-  sideHost = null; runsBox = null; treeBox = null;
-  if (unsub) { unsub(); unsub = null; }
-}
+export function mountFactorySide(el) { side = el; refreshRuns(); }
+export function unmountFactorySide() { side = null; }

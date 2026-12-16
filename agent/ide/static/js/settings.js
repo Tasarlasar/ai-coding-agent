@@ -4,7 +4,7 @@ import { $, clear, confirmBox, h, toast } from './dom.js';
 import { icon } from './services/icons.js';
 import { createPersist } from './services/persist.js';
 import { applyTheme, currentTheme, onThemeChange } from './services/themes.js';
-import { GROUPS, buildSchema, checkpointRequest, currentValue, editorOptions, filterSettings, groupSettings, highlightRuns,
+import { GROUPS, buildSchema, currentValue, editorOptions, filterSettings, groupSettings, highlightRuns,
   isModified, mergePrefs, scopeName, toRequest, validationMessage } from './lib/settings-model.js';
 import { store } from './store.js';
 
@@ -84,8 +84,7 @@ function control(entry, value, disabled) {
   if (entry.type === 'readonly') return h('div', { class: 'si-readonly', text: String(value) });
   if (entry.type === 'boolean') {
     return h('input', { type: 'checkbox', checked: Boolean(value), disabled, 'aria-label': label, onchange: (e) => {
-      if (entry.key.startsWith('factory.checkpoints.')) saveServer('factory.checkpoints', checkpointRequest(data, entry.key.split('.')[2], e.target.checked).value, 'Checkpoint setting saved');
-      else if (entry.kind === 'ui') saveUi(entry, e.target.checked); else saveServer(entry.key, e.target.checked, `${label} saved`);
+      if (entry.kind === 'ui') saveUi(entry, e.target.checked); else saveServer(entry.key, e.target.checked, `${label} saved`);
     } });
   }
   if (entry.type === 'enum') {
@@ -137,13 +136,7 @@ function item(entry, prefs) {
 
 function section(g, prefs) {
   const nodes = [h('h3', { class: 'sg', id: `sg-${g.group}`, text: g.group })];
-  let lastSub = '';
-  for (const e of g.items) {
-    const sub = e.section === 'checkpoints' ? 'Approval checkpoints' : e.role ? 'Per-role models' : '';
-    if (sub && sub !== lastSub) nodes.push(h('h4', { class: 'sg-sub', text: sub }));
-    lastSub = sub;
-    nodes.push(item(e, prefs));
-  }
+  for (const e of g.items) nodes.push(item(e, prefs));
   return h('section', { class: 'sg-section', dataset: { group: g.group } }, nodes);
 }
 

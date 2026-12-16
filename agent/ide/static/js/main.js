@@ -3,14 +3,13 @@ import { onHookInvoked, showActivity } from './activity.js';
 import { api } from './api.js';
 import { focusChat, focusModel, mountChat, newChat, onChangeRecorded, onChatEvent, refreshModels, restoreChat, stopChat } from './chat.js';
 import { disposeDiffView, refreshChanges, renderChanges } from './diff.js';
-import { $, clear, h, askText, toast } from './dom.js';
+import { $, clear, h, toast } from './dom.js';
 import { activate, activeTab, closeActiveTab, cycleTab, editorApi, findInEditor, focusGroupNumber, gotoLine, onFsChanged, openFile, openPaths, renderTabs, restoreTabs, saveActive, splitEditor, statusActions } from './editor.js';
 import { explorerApi } from './explorer.js';
-import { applySnapshot, continueRun, mountFactorySide, onFactoryChange, onFactoryEvent, openArtifact, pauseRun, renderFactoryView, resolveCheckpoint, startRun, stopRun, unmountFactorySide } from './factory.js';
+import { applySnapshot, continueRun, mountFactorySide, onFactoryEvent, pauseRun, renderFactoryView, startRun, stopRun, unmountFactorySide } from './factory.js';
 import { mountFactoryPanel } from './panels/factory.js';
 import { mountOutput } from './panels/output.js';
 import { appendOutput } from './services/output.js';
-import { checkpointText } from './lib/factory-logic.js';
 import { disposeGitDiff, focusCommitBox, mountScm, unmountScm, commit as scmCommit, stageAll, unstageAll } from './views/scm.js';
 import { mountProblems } from './panels/problems.js';
 import { initProblems } from './services/problems.js';
@@ -66,28 +65,6 @@ function outputChat(ev) {
   else if (ev.type === 'tool_result' && !d.ok) appendOutput('Agent', `${stamp}   failed: ${(d.preview || '').split('\n')[0].slice(0, 160)}`);
   else if (ev.type === 'warning' || ev.type === 'error') appendOutput('Agent', `${stamp} ${ev.type}: ${d.message}`);
   else if (ev.type === 'done') appendOutput('Agent', `${stamp} task ${d.outcome} after ${d.steps} step(s)`);
-}
-// Checkpoint approval banner above the editor, status bar item and activity bar badge.
-let cpKey = null;
-function renderCheckpointBanner() {
-  const f = store.get().factory;
-  const key = f.checkpoints.map((c) => c.checkpoint_id).join(',');
-  if (key === cpKey) return;
-  cpKey = key;
-  const banner = $('#cp-banner');
-  const c = f.checkpoints[0];
-  setBadge('factory', f.checkpoints.length);
-  setStatus('factory', f.checkpoints.length ? { icon: 'bell', text: `approval needed: ${c.stage}`, title: 'A factory checkpoint is waiting for you. Click to open it.', hidden: false } : { hidden: true });
-  const node = document.querySelector('[data-item=factory]');
-  if (node) node.classList.toggle('sb-warn', f.checkpoints.length > 0);
-  if (!c) { banner.className = 'banner cp hidden'; clear(banner); return; }
-  banner.className = 'banner cp';
-  clear(banner);
-  banner.append(h('span', { class: 'cp-text', text: checkpointText(c) }), h('span', { class: 'spacer' }),
-    ...(c.artifacts || []).slice(0, 3).map((a) => h('button', { class: 'small', type: 'button', text: a, onclick: () => openArtifact(a) })),
-    h('button', { class: 'small primary cpb-approve', type: 'button', text: 'Approve', onclick: () => resolveCheckpoint(c, 'approve') }),
-    c.can_reject ? h('button', { class: 'small cpb-reject', type: 'button', text: 'Reject…', onclick: async () => { const note = await askText('Why reject this stage?', '', 'what should change'); if (note) resolveCheckpoint(c, 'reject', note); } }) : null,
-    h('button', { class: 'small', type: 'button', text: 'Open', onclick: () => selectView('factory') }));
 }
 function onIdeEvent(ev) {
   const d = ev.data || {};
@@ -310,7 +287,7 @@ function registerCommands() {
 }
 function selectView(name) { updateLayout({ sideVisible: true }); setView(name); }
 function refreshModel() {
-  api.settings().then((d) => setStatus('model', { text: `model: ${(d.settings && d.settings.model) || 'default'}`, title: 'Chat model (click to choose)' })).catch(() => {});
+  setStatus('model', { text: `model: ${store.get().workspace.stub ? 'stub' : 'Qwen3 4B'}`, title: 'Chat model (click to choose)' });
   refreshModels();
 }
 let lastEsc = 0;
@@ -382,7 +359,6 @@ async function boot() {
   mountOutput($('#panel-output'));
   mountFactoryPanel($('#panel-factory'));
   setPermissionShown(showChat);
-  onFactoryChange(renderCheckpointBanner);
   mountProblems($('#panel-problems'));
   git.onStatus(onGitStatus);
   git.startPolling();

@@ -10,12 +10,10 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
-from agent.factory.store import valid_run_id
 from agent.ide.security import MAX_WS_BYTES, TokenBucket
 from agent.ide.chatctx import ContextError
 from agent.textutil import clean_input
 
-STACKS = ("auto", "python-cli", "python-api", "static-web", "node")
 QUEUE_MAX = 2000
 MAX_INVALID = 3
 
@@ -119,7 +117,7 @@ class WsHub:
         svc = self.svc
         return {"chat": {"running": svc.chat.running(), "run_id": svc.chat.current},
                 "factory": svc.factory.snapshot(), "permissions": svc.broker.pending(),
-                "checkpoints": svc.factory.pending_checkpoints(), "usage": svc.usage()}
+                "checkpoints": [], "usage": svc.usage()}
 
     # ---- websocket endpoint ----
     async def handler(self, request: web.Request) -> web.StreamResponse:
@@ -226,8 +224,20 @@ class WsHub:
                 raise CommandError("not_found", "no such permission request") from None
             except ValueError as exc:
                 raise CommandError("invalid", str(exc)) from None
-        elif type_ in ("factory.start", "factory.resume"):
-            return self._factory_start(type_, data)
+        elif type_ == "factory.start":
+            idea = data.get("idea")
+            mode = data.get("mode", "autonomous")
+            review = data.get("review_mode", "supervised")
+            if (not isinstance(idea, str) or not 1 <= len(idea.strip()) <= 4000
+                    or mode not in ("interactive", "autonomous") or review not in ("supervised", "auto")
+                    or set(data) - {"idea", "mode", "review_mode"}):
+                raise CommandError("invalid", "Provide a goal, execution mode and review preference.")
+            try:
+                return {"run_id": svc.factory.start(idea.strip(), mode, review)}
+            except RuntimeError:
+                raise CommandError("busy", "another task is running") from None
+            except (OSError, ValueError):
+                raise CommandError("invalid", "Unable to create local goal session.") from None
         elif type_ == "factory.stop":
             svc.factory.stop()
         elif type_ == "factory.pause":
@@ -235,16 +245,6 @@ class WsHub:
                 raise CommandError("invalid", "paused must be true or false")
             if not svc.factory.set_paused(data["paused"]):
                 raise CommandError("not_found", "no factory run is active")
-        elif type_ == "checkpoint.resolve":
-            note = data.get("note", "")
-            if not isinstance(note, str) or len(note) > 1000:
-                raise CommandError("invalid", "note must be at most 1000 characters")
-            try:
-                svc.factory.resolve_checkpoint(str(data.get("checkpoint_id", "")), str(data.get("action", "")), note)
-            except KeyError:
-                raise CommandError("not_found", "no such checkpoint") from None
-            except ValueError as exc:
-                raise CommandError("invalid", str(exc)) from None
         elif type_ == "fs.watch":
             paths = data.get("paths")
             if not isinstance(paths, list) or len(paths) > 50 or not all(isinstance(p, str) for p in paths):
@@ -253,52 +253,3 @@ class WsHub:
         else:
             raise CommandError("invalid", f"unknown command {type_[:40]}")
         return None
-
-    def _factory_start(self, type_: str, data: dict) -> dict:
-        svc = self.svc
-
-        def opt(name: str, lo: int, hi: int) -> int | None:
-            v = data.get(name)
-            if v is None:
-                return None
-            if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
-                raise CommandError("invalid", f"{name} must be an integer from {lo} to {hi}")
-            return v
-
-        mode = data.get("review_mode", "supervised")
-        if mode not in ("supervised", "auto"):
-            raise CommandError("invalid", "review_mode must be supervised or auto")
-        try:
-            if type_ == "factory.resume":
-                rid = data.get("run_id")
-                if not isinstance(rid, str) or not valid_run_id(rid):
-                    raise CommandError("invalid", "invalid run id")
-                return {"run_id": svc.factory.start(resume=rid, review_mode=mode)}
-            cr = data.get("change_request")
-            if cr is not None:
-                base = data.get("iterate_of")
-                if not isinstance(cr, str) or not 1 <= len(cr.strip()) <= 4000:
-                    raise CommandError("invalid", "change_request must be 1 to 4000 characters")
-                if base is not None and (not isinstance(base, str) or not valid_run_id(base)):
-                    raise CommandError("invalid", "invalid run id")
-                return {"run_id": svc.factory.start(review_mode=mode, concurrency=opt("concurrency", 1, 8),
-                                                    debug_rounds=opt("debug_rounds", 1, 20),
-                                                    yes_checkpoints=data.get("yes_checkpoints") is True,
-                                                    change_request=cr, iterate_of=base)}
-            idea = data.get("idea")
-            if not isinstance(idea, str) or not 1 <= len(idea.strip()) <= 4000:
-                raise CommandError("invalid", "idea must be 1 to 4000 characters")
-            stack = data.get("stack", "auto")
-            if stack not in STACKS:
-                raise CommandError("invalid", "stack must be one of " + ", ".join(STACKS))
-            return {"run_id": svc.factory.start(idea, opt("concurrency", 1, 8), opt("debug_rounds", 1, 20),
-                                                data.get("yes_checkpoints") is True, review_mode=mode, stack=stack)}
-        except RuntimeError:
-            raise CommandError("busy", "another task is running") from None
-        except ValueError as exc:
-            raise CommandError("invalid", str(exc)) from None
-        except Exception as exc:  # noqa: BLE001
-            from agent.ide.files import FileError
-            if isinstance(exc, FileError):
-                raise CommandError("not_found" if exc.status == 404 else "invalid", exc.message) from None
-            raise

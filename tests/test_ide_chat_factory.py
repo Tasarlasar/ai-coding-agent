@@ -1,11 +1,6 @@
-"""Chat context and model picker, factory pause and stack, /api/models."""
+"""Chat context and model picker, goal validation, /api/models."""
 import json
-import threading
-import time
 import pytest
-from agent.factory.executor import NodeResult, ParallelExecutor
-from agent.factory.graph import Node
-from agent.factory.scheduler import Scheduler, Status
 from agent.ide.chatctx import ContextError, build_context, with_context
 from agent.providers import Response
 from agent.providers.fake import FakeProvider
@@ -78,75 +73,26 @@ def test_models_endpoint_never_returns_keys(tmp_path):
                 text = await r.text()
             assert "key" not in text.lower()
     run(go())
-def test_factory_start_validates_stack_and_pause_needs_run(tmp_path):
+def test_goal_validation(tmp_path):
     async def go():
         async with running(tmp_path) as (server, s, base):
             ws = await connect(s, base)
-            await send(ws, "factory.start", {"idea": "x", "stack": "cobol"}, "a")
-            assert (await until(ws, lambda f: f.get("id") == "a"))[-1]["code"] == "invalid"
-            await send(ws, "factory.pause", {"paused": True}, "b")
-            assert (await until(ws, lambda f: f.get("id") == "b"))[-1]["code"] == "not_found"
-            await send(ws, "factory.pause", {"paused": "yes"}, "c")
-            assert (await until(ws, lambda f: f.get("id") == "c"))[-1]["code"] == "invalid"
+            for payload in ({"idea": "x", "mode": "bad"}, {"idea": ""}, {"idea": "x", "stack": "node"}):
+                await send(ws, "factory.start", payload, "invalid")
+                assert (await until(ws, lambda f: f.get("id") == "invalid"))[-1]["code"] == "invalid"
     run(go())
-def test_factory_run_with_stack_and_pause_events(tmp_path):
+
+
+def test_default_ide_chat_uses_local_runner(tmp_path, monkeypatch):
+    from agent.factory import runner
+    provider = FakeProvider([Response("local answer")])
+    monkeypatch.setattr(runner, "OllamaProvider", lambda: provider)
+
     async def go():
-        async with running(tmp_path) as (server, s, base):
+        async with running(tmp_path, stub=False) as (server, s, base):
             ws = await connect(s, base)
-            await send(ws, "factory.start", {"idea": "text stats", "stack": "python-cli", "yes_checkpoints": True}, "a")
-            ack = await until(ws, lambda f: f.get("id") == "a")
-            assert ack[-1]["kind"] == "ack"
-            await send(ws, "factory.pause", {"paused": True}, "p")
-            await until(ws, is_event("run_paused"))
-            await send(ws, "factory.pause", {"paused": False}, "q")
-            frames = await until(ws, is_event("run_finished"), timeout=120)
-            assert any(f["kind"] == "event" and f["event"]["type"] == "run_resumed" for f in frames)
-            assert frames[-1]["event"]["data"]["outcome"] == "passed"
-            idea = next((server.config.workspace.root / ".factory" / "runs").iterdir()) / "idea.md"
-            assert "Target stack: python-cli" in idea.read_text()
+            await send(ws, "chat.send", {"text": "inspect"})
+            frames = await until(ws, is_event("done"))
+            assert frames[-1]["event"]["data"]["outcome"] == "answered"
+            assert "delegate" in {t["function"]["name"] for t in provider.tools_seen[0]}
     run(go())
-def test_factory_iterate_from_the_ide(tmp_path):
-    async def go():
-        async with running(tmp_path) as (server, s, base):
-            ws = await connect(s, base)
-            await send(ws, "factory.start", {"change_request": "add a thing"}, "n")
-            err = (await until(ws, lambda f: f.get("id") == "n"))[-1]
-            assert err["code"] == "invalid" and "no .factory directory" in err["message"]
-            await send(ws, "factory.start", {"change_request": "x", "iterate_of": "../x"}, "m")
-            assert (await until(ws, lambda f: f.get("id") == "m"))[-1]["code"] == "invalid"
-            await send(ws, "factory.start", {"idea": "text stats", "yes_checkpoints": True}, "a")
-            await until(ws, is_event("run_finished"), timeout=120)
-            await send(ws, "factory.start", {"change_request": "add a --top option", "yes_checkpoints": True}, "b")
-            frames = await until(ws, is_event("run_finished"), timeout=120)
-            assert frames[-1]["event"]["data"]["outcome"] == "passed"
-            assert any(f["kind"] == "event" and f["event"]["type"] == "iterate_started" for f in frames)
-            assert "CR-1" in (server.config.workspace.root / ".factory" / "changerequests.md").read_text()
-    run(go())
-def N(id, deps=()):
-    num = int(id.split("-")[1])
-    return Node(id, "coding", "agent", "Developer", tuple(deps), frozenset(), 2000 + num)
-def test_executor_pause_holds_new_nodes_until_continue():
-    pause, cancel = threading.Event(), threading.Event()
-    started = []
-    def work(node):
-        started.append(node.id)
-        return NodeResult(True)
-    pause.set()
-    ex = ParallelExecutor(Scheduler([N("TASK-1"), N("TASK-2", ["TASK-1"])], 2), work, cancel, pause=pause)
-    t = threading.Thread(target=ex.run)
-    t.start()
-    time.sleep(0.5)
-    assert started == [] and t.is_alive()
-    pause.clear()
-    t.join(10)
-    assert started == ["TASK-1", "TASK-2"] and not t.is_alive()
-def test_executor_cancel_while_paused_ends():
-    pause, cancel = threading.Event(), threading.Event()
-    pause.set()
-    ex = ParallelExecutor(Scheduler([N("TASK-1")], 1), lambda n: NodeResult(True), cancel, pause=pause)
-    t = threading.Thread(target=ex.run)
-    t.start()
-    time.sleep(0.3)
-    cancel.set()
-    t.join(10)
-    assert not t.is_alive() and ex.scheduler.status("TASK-1") == Status.CANCELLED

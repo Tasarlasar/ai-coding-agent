@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import venv
@@ -44,6 +45,12 @@ def test_builtin_dir_layout():
 
 def _build_wheel(tmp_path: Path) -> Path:
     repo = Path(__file__).resolve().parent.parent
+    # Build from current source only. A pre-existing build/lib can contain deleted modules.
+    source = tmp_path / "source"
+    shutil.copytree(repo / "agent", source / "agent", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("pyproject.toml", "README.md", "LICENSE"):
+        if (repo / name).is_file():
+            shutil.copy2(repo / name, source / name)
     out = tmp_path / "dist"
     out.mkdir()
     # the build needs setuptools in the running interpreter (a bare venv has none)
@@ -53,7 +60,7 @@ def _build_wheel(tmp_path: Path) -> Path:
         pytest.fail(f"setuptools install failed:\n{proc.stdout}\n{proc.stderr}")
     proc = subprocess.run(
         [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
-         "-w", str(out), str(repo)],
+         "-w", str(out), str(source)],
         capture_output=True, text=True, timeout=600)
     if proc.returncode != 0:
         pytest.fail(f"wheel build failed:\n{proc.stdout}\n{proc.stderr}")
@@ -66,7 +73,13 @@ def test_wheel_contains_msh_packages(tmp_path):
     import zipfile
     wheel = _build_wheel(tmp_path)
     names = set(zipfile.ZipFile(wheel).namelist())
+    assert "agent/factory/scheduler.py" not in names
+    assert "agent/factory/graph.py" not in names
     for required in (
+        "agent/factory/runner.py",
+        "agent/factory/knowledge.py",
+        "agent/factory/memory.py",
+        "agent/providers/ollama.py",
         "agent/mcp/__init__.py",
         "agent/skills/__init__.py",
         "agent/hooks/__init__.py",

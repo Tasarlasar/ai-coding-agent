@@ -13,9 +13,9 @@ from agent.changelog import ChangeLog
 from agent.config import CATEGORIES, MODES, UNSET, ConfigError, LoadedSettings
 from agent.context import ContextManager
 from agent.loop import AgentLoop
+from agent.providers.ollama import MODEL, THINKING_MODEL
 from agent.mcp import MCPRegistry, load_mcp_configs
 from agent.permissions import PermissionGate
-from agent.providers.litellm_provider import LiteLLMProvider
 from agent.skills import SkillRegistry
 from agent.hooks import HookRunner, load_hooks
 from agent.hooks.events import build_payload
@@ -158,8 +158,9 @@ class Session:
 
 
 def _provider_problem(settings, api_key: str | None) -> str | None:
-    if not settings.model:
-        return "no model set; use --model NAME or /config"
+    if not settings.model or settings.model == MODEL:
+        return None
+    from agent.providers.litellm_provider import LiteLLMProvider
     return LiteLLMProvider.preflight(settings.model, api_key, settings.api_base)
 
 
@@ -176,11 +177,22 @@ def _skill_index(session: "Session") -> str:
 
 def _run_task(session: Session, request: str) -> None:
     settings = session.load().settings
+    if not session.args.model or settings.model == MODEL:
+        from agent.factory.runner import FactoryRunner
+        try:
+            runner = FactoryRunner(session.workspace, settings, mode="interactive", confirm=_confirm,
+                                   session_allow=session.session_allow, hook_runner=session.hooks, emit=_emit)
+            result = runner.run(request)
+            print(f"Local session: {result.outcome} ({result.steps} calls)")
+        except (OSError, WorkspaceError, ValueError) as exc:
+            _emit("error", str(exc))
+        return
     api_key = config.resolve_api_key(os.environ)
     problem = _provider_problem(settings, api_key)
     if problem:
         print(problem)
         return
+    from agent.providers.litellm_provider import LiteLLMProvider
     provider = LiteLLMProvider(settings.model, api_key, settings.api_base)
     gate = PermissionGate(settings, _confirm, session.session_allow, session.workspace)
     context = ContextManager(provider, settings, lambda msg: _emit("warning", msg))
@@ -295,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         return ide_main(args_list[1:])
     parser = argparse.ArgumentParser(prog="agent", description="Personal AI coding agent")
     parser.add_argument("--workspace", help="workspace directory the agent may work in")
-    parser.add_argument("--model", help="model name, e.g. gpt-4o")
+    parser.add_argument("--model", help="explicit provider override (default: local Qwen3 4B Instruct)")
     parser.add_argument("--max-steps", type=int, help="maximum model calls per task (default 25)")
     parser.add_argument("--api-base", help="custom API base URL (local models)")
     parser.add_argument("--skill", action="append", default=None,
@@ -316,7 +328,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: unknown skill '{name}'")
                 session.close_registries()
                 return 2
-    problem = _provider_problem(loaded.settings, config.resolve_api_key(os.environ))
+    problem = _provider_problem(loaded.settings, config.resolve_api_key(os.environ)) if args.model else None
+    if not args.model:
+        local_model = THINKING_MODEL if os.getenv("AIVAR_THINK") == "1" else MODEL
+        print(f"Local model: {local_model} · interactive")
     if problem:
         print(f"{problem} (tasks are disabled until fixed; /config is available)")
     print(HELP)

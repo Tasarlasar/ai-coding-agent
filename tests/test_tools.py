@@ -68,6 +68,31 @@ def test_write_failures(ctx):
     assert not (ctx.root / ".agent").exists()
 
 
+def test_write_warns_about_python_stubs_without_executing_code(ctx):
+    source = ('raise RuntimeError("do not execute")\nclass A:\n    pass\n'
+              'def pending():\n    """Contract."""\n    pass\nasync def todo(): ...\n'
+              'def complete(): return None\n')
+    result = run(ctx, "write_file", path="a.py", content=source)
+    assert result.ok and "pending (line 4)" in result.content and "todo (line 7)" in result.content
+    assert "complete" not in result.content and "A (line" not in result.content
+    assert (ctx.root / "a.py").read_text() == source
+    assert "pending" not in run(ctx, "write_file", path="notes.txt", content=source).content
+
+
+def test_syntax_diagnostic_keeps_actual_write_status(ctx):
+    result = run(ctx, "write_file", path="a.py", content="def broken(:")
+    assert result.ok and "syntax error on line 1" in result.content
+    assert (ctx.root / "a.py").read_text() == "def broken(:"
+
+
+def test_quote_hint_preserves_source_and_does_not_echo_it(ctx):
+    source = "text = 'we'll keep this private'"
+    result = run(ctx, "write_file", path="a.py", content=source)
+    assert result.ok and "apostrophes" in result.content and "private" not in result.content
+    assert (ctx.root / "a.py").read_text() == source
+    assert "apostrophes" not in run(ctx, "write_file", path="a.py", content="x = 'abc").content
+
+
 @pytest.mark.skipif(sys.platform not in ("darwin", "win32"), reason="case-sensitive filesystem")
 def test_agent_dir_guard_case_insensitive(ctx):
     (ctx.root / ".agent").mkdir()
@@ -81,6 +106,27 @@ def test_edit_success_and_crlf(ctx):
     f.write_bytes(b"one\r\ntwo\r\nthree\r\n")
     assert run(ctx, "edit_file", path="f.txt", old_text="two", new_text="2").ok
     assert f.read_bytes() == b"one\r\n2\r\nthree\r\n"
+    assert run(ctx, "edit_file", path="f.txt", old_text="one\n2", new_text="1\ntwo").ok
+    assert f.read_bytes() == b"1\r\ntwo\r\nthree\r\n"
+
+
+def test_edit_rejects_ambiguous_overlap_no_op_and_oversize(ctx):
+    f = ctx.root / "f.txt"
+    f.write_text("aaa")
+    for old, new in [("aa", "changed"), ("aaa", "aaa"), ("aaa", "x" * 1_000_001)]:
+        assert not run(ctx, "edit_file", path="f.txt", old_text=old, new_text=new).ok
+        assert f.read_text() == "aaa"
+
+
+def test_edit_diagnostics_respect_read_permission(ctx):
+    from types import SimpleNamespace
+
+    f = ctx.root / "app.py"
+    for permission in ("deny", "ask", "allow"):
+        ctx.settings = SimpleNamespace(permissions={"read": permission})
+        f.write_text("def pending(): pass\nx = 1\n")
+        result = run(ctx, "edit_file", path="app.py", old_text="x = 1", new_text="x = 2")
+        assert result.ok and ("pending" in result.content) == (permission == "allow")
 
 
 @pytest.mark.parametrize("old,msg", [("zzz", "not found"), ("a", "matches 3 times"), ("", "empty")])
@@ -145,6 +191,8 @@ def test_search(ctx):
     (root / "b.txt").write_text("def foo\n")
     (root / ".git").mkdir()
     (root / ".git/c.py").write_text("def foo\n")
+    (root / ".factory").mkdir()
+    (root / ".factory/summary.json").write_text("previous answer def foo\n")
     assert run(ctx, "search", pattern="def foo").content.splitlines() == [
         "b.txt:1: def foo", "pkg/a.py:1: def foo():"]
     assert run(ctx, "search", pattern="def foo", glob="*.py").content == "pkg/a.py:1: def foo():"

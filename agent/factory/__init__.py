@@ -1,1 +1,1 @@
-"""Agentic software factory: role agents that share state through Markdown files."""
+"""Local, model-directed coding sessions with optional specialist delegation."""

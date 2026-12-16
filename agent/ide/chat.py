@@ -12,6 +12,8 @@ from agent import config, secrets
 from agent.changelog import ChangeLog
 from agent.context import ContextManager
 from agent.factory.events import EventBus
+from agent.factory.runner import FactoryRunner
+from agent.providers.ollama import MODEL
 from agent.ide.chatctx import MAX_MODEL_CHARS, ContextError, build_context, with_context
 from agent.loop import AgentLoop
 from agent.permissions import PermissionGate
@@ -113,6 +115,10 @@ class ChatSession:
             elif self.svc.server.config.stub:
                 from agent.factory.stub_scripts import chat_script
                 provider = FakeProvider(chat_script(workspace.root.name))
+            elif (model or self.svc.server.config.overrides.get("model")) in (None, MODEL):
+                provider = None
+                if len(text) > 4000:
+                    raise ValueError("Local goal and attachments exceed 4000 characters. Attach less or reference paths.")
             else:
                 from agent.providers.litellm_provider import LiteLLMProvider
                 if not settings.model:
@@ -155,6 +161,16 @@ class ChatSession:
                     elif kind == "usage":
                         bus.publish("usage", **data)
 
+                if provider is None:
+                    runner = FactoryRunner(
+                        workspace, settings, mode="interactive", confirm=self.svc.broker.ask,
+                        session_allow=self.svc.session_allow, hook_runner=self.svc.hooks, emit=emit,
+                        on_event=on_event, cancel=self.cancel,
+                        tool_wrapper=lambda tools, role, task, rid: self.svc.changes.wrap_tools(
+                            tools, role, task, review_mode, run_id))
+                    result = runner.run(text)
+                    bus.publish("done", outcome=result.outcome, steps=result.steps, final_text=result.final_text)
+                    return
                 tools = {**build_tools(),
                          **(self.svc.mcp.all_tools() if getattr(self.svc, "mcp", None) else {})}
                 loop = AgentLoop(provider, self.svc.changes.wrap_tools(tools, None, run_id, review_mode, run_id), workspace,

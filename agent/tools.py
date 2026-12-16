@@ -1,6 +1,7 @@
 """Tool registry, schemas and implementations."""
 from __future__ import annotations
 
+import ast
 import fnmatch
 import os
 import re
@@ -19,7 +20,7 @@ from agent.workspace import Workspace, WorkspaceError
 
 MAX_FILE_BYTES = 1_000_000
 MAX_REASON = 200
-SKIP_DIRS = {".git", ".agent", ".venv", "node_modules"}
+SKIP_DIRS = {".git", ".agent", ".factory", ".venv", "node_modules"}
 
 
 @dataclass
@@ -60,7 +61,9 @@ def _err(msg: str) -> ToolResult:
     return ToolResult(False, f"ERROR: {msg}")
 
 
-_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool}
+_TYPES: dict[str, type | tuple[type, ...]] = {
+    "string": str, "integer": int, "number": (int, float), "boolean": bool,
+}
 
 
 def validate_args(schema: dict, args: dict) -> str | None:
@@ -171,6 +174,41 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
             tmp.unlink()
         except OSError:
             pass
+
+
+def _save_source(path: Path, text: str, message: str, *, inspect: bool) -> ToolResult:
+    data = text.encode("utf-8")
+    if len(data) > MAX_FILE_BYTES:
+        return _err("content exceeds 1 MB")
+    if inspect and path.suffix == ".py":
+        # Parse without executing workspace code. Some projects intentionally use stubs.
+        try:
+            tree = ast.parse(text)
+        except SyntaxError as exc:
+            message += f"\nPython syntax error on line {exc.lineno}: {exc.msg}. Check the saved code."
+            if ("unterminated string" in exc.msg and exc.text
+                    and re.search(r"[A-Za-z]'[A-Za-z]", exc.text)):
+                message += (' Check apostrophes inside single-quoted strings. Use double quotes around '
+                            'those strings and check similar lines before retrying.')
+        except (RecursionError, ValueError, OverflowError):
+            message += "\nPython syntax check unavailable."
+        else:
+            stubs = []
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+                    if len(body) == 1 and (isinstance(body[0], ast.Pass) or
+                            (isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                             and body[0].value.value is Ellipsis)):
+                        stubs.append(f"{node.name[:60]} (line {node.lineno})")
+                        if len(stubs) == 8:
+                            break
+            if stubs:
+                message += "\nCheck for unfinished functions in scope: " + ", ".join(stubs)
+    atomic_write_bytes(path, data)
+    return ToolResult(True, message)
+
+
 def _write_file(args: dict, ctx: ToolContext) -> ToolResult:
     root = ctx.root
     path = _resolve(ctx, args["path"])
@@ -179,10 +217,7 @@ def _write_file(args: dict, ctx: ToolContext) -> ToolResult:
     if path.is_dir():
         return _err(f"is a directory: {args['path']}")
     content = args["content"]
-    if len(content.encode("utf-8")) > MAX_FILE_BYTES:
-        return _err("content exceeds 1 MB")
-    atomic_write_bytes(path, content.encode("utf-8"))
-    return ToolResult(True, f"wrote {len(content)} chars to {args['path']}")
+    return _save_source(path, content, f"wrote {len(content)} chars to {args['path']}", inspect=True)
 
 
 def _edit_file(args: dict, ctx: ToolContext) -> ToolResult:
@@ -202,15 +237,23 @@ def _edit_file(args: dict, ctx: ToolContext) -> ToolResult:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return _err(f"file is not valid UTF-8, refusing to edit: {args['path']}")
-    count = text.count(old)
-    if count == 0:
+    if "\r\n" in text and "\n" not in text.replace("\r\n", ""):
+        old = old.replace("\r\n", "\n").replace("\n", "\r\n")
+        new = new.replace("\r\n", "\n").replace("\n", "\r\n")
+    first = text.find(old)
+    if first < 0:
         return _err(f"old_text not found in {args['path']}. Re-read the file and copy the text exactly.")
+    count = text.count(old)
     if count > 1:
         return _err(f"old_text matches {count} times in {args['path']}. "
                     "Include more surrounding lines to make it unique.")
+    if text.find(old, first + 1) >= 0:
+        return _err("old_text has overlapping matches. Include more surrounding lines to make it unique.")
+    if old == new:
+        return _err("old_text and new_text are identical. No change was made.")
     updated = text.replace(old, new, 1)
-    atomic_write_bytes(path, updated.encode("utf-8"))
-    return ToolResult(True, f"edited {args['path']}")
+    return _save_source(path, updated, f"edited {args['path']}",
+                        inspect=ctx.setting("permissions", {}).get("read") == "allow")
 
 
 def _list_dir(args: dict, ctx: ToolContext) -> ToolResult:

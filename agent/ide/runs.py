@@ -5,14 +5,12 @@ import json
 import re
 from pathlib import Path
 
-from agent.factory.config import load_factory_settings
-from agent.factory.graph import build_static_nodes, expand_tasks
-from agent.factory.store import RunStore, valid_run_id
+from agent.factory.store import valid_run_id
 from agent.ide.files import FileError
 from agent.workspace import PathEscapeError, Workspace
 
 _ARTIFACT = re.compile(r"^(?:[a-z][a-z0-9-]*|(?:reviews|handoffs|history)/[a-z0-9._-]+)\.md$")
-ROLE_NAMES = ("Analyst", "Architect", "Developer", "Tester", "Debugger", "Writer", "Reviewer")
+ROLE_NAMES = ("primary", "coder", "reviewer", "explorer", "Analyst", "Architect", "Developer", "Tester", "Debugger", "Writer", "Reviewer")
 
 
 def check_run_id(run_id: object) -> str:
@@ -29,12 +27,14 @@ def run_dir(workspace: Workspace, run_id: object) -> Path:
         path = workspace.resolve(f".factory/runs/{rid}")
     except PathEscapeError:
         raise FileError(403, "path_escape", "path is outside the workspace") from None
-    if not path.is_dir():
+    if path != workspace.root / ".factory" / "runs" / rid or not path.is_dir():
         raise FileError(404, "not_found", "no such run")
     return path
 
 
 def _summary(path: Path) -> dict | None:
+    if (path / "summary.json").is_symlink():
+        return None
     try:
         data = json.loads((path / "summary.json").read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
@@ -46,43 +46,28 @@ def list_runs(workspace: Workspace) -> list[dict]:
     """Runs found under .factory/runs, newest first."""
     base = workspace.root / ".factory" / "runs"
     out: list[dict] = []
+    if base.resolve() != base:
+        return out
     try:
-        names = sorted((p.name for p in base.iterdir() if p.is_dir() and valid_run_id(p.name)), reverse=True)
+        names = sorted((p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink() and valid_run_id(p.name)), reverse=True)
     except OSError:
         return out
     for name in names:
-        status = RunStore(workspace.root, name).read_status()
         summary = _summary(base / name) or {}
-        out.append({"run_id": name, "state": summary.get("outcome") or status.get("state", "unknown"),
-                    "started": status.get("started"), "idea": summary.get("idea", ""),
+        out.append({"run_id": name, "state": summary.get("outcome") or "unknown",
+                    "started": summary.get("started"), "idea": summary.get("idea", ""),
                     "wall_seconds": summary.get("wall_seconds"),
-                    "debug_rounds": (summary.get("debug") or {}).get("rounds")})
+                    "calls": summary.get("calls")})
     return out
 
 
 def snapshot_from_disk(workspace: Workspace, run_id: object) -> dict:
-    """Graph, debug counter, pending checkpoint and metrics reconstructed from status.md and summary.json."""
+    """The saved trace reflects tools actually used."""
     path = run_dir(workspace, run_id)
-    rid = path.name
-    store = RunStore(workspace.root, rid)
-    status = store.read_status()
-    fs, _ = load_factory_settings(workspace.root)
-    rows = {r[0]: r for r in status.get("_rows", []) if len(r) >= 7}
-    nodes = build_static_nodes(fs.stages)
-    tasks_doc = store.parse("tasks.md")
-    if tasks_doc is not None and "coding" in fs.stages:
-        nodes += expand_tasks([e for e in tasks_doc.entries if e.type == "TASK"], fs.stages)
-    graph = []
-    for n in sorted(nodes, key=lambda x: x.order):
-        row = rows.get(n.id)
-        graph.append({"id": n.id, "stage": n.stage, "role": n.role, "kind": n.kind, "deps": list(n.deps),
-                      "owns": sorted(n.owns), "status": row[3] if row else "pending", "order": n.order})
-    summary = _summary(path)
-    debug_rounds = status.get("debug_rounds", 0)
-    return {"run_id": rid, "state": (summary or {}).get("outcome") or status.get("state", "unknown"),
-            "nodes": graph, "stages": list(fs.stages),
-            "debug": {"round": int(debug_rounds) if str(debug_rounds).isdigit() else 0, "max": fs.debug_max_rounds},
-            "pending_checkpoints": [], "metrics": summary, "live": False}
+    summary = _summary(path) or {}
+    return {"run_id": path.name, "state": summary.get("outcome", "unknown"),
+            "trace": summary.get("trace", []), "answer": summary.get("answer", ""),
+            "mode": summary.get("mode"), "metrics": summary, "live": False}
 
 
 def read_artifact(workspace: Workspace, run_id: object, name: object) -> dict:

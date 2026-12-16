@@ -1,6 +1,7 @@
 """The agent loop: model call, tool calls, results, repeat."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -8,15 +9,15 @@ import uuid
 from dataclasses import dataclass
 from typing import Callable
 
-from agent.prompts import SYSTEM_PROMPT
-from agent.providers import Provider, ProviderError
+from agent import secrets
 from agent.changelog import ChangeLog
 from agent.config import Settings
-from agent import secrets
 from agent.context import ContextManager, estimate_tokens
 from agent.permissions import PermissionGate
-from agent.workspace import Workspace, WorkspaceError
+from agent.prompts import SYSTEM_PROMPT
+from agent.providers import Provider, ProviderError, Response, ToolCall
 from agent.tools import Tool, ToolContext, ToolResult, validate_args
+from agent.workspace import Workspace, WorkspaceError
 
 
 @dataclass
@@ -36,7 +37,8 @@ class AgentLoop:
                  cancel: threading.Event | None = None,
                  on_event: Callable[[str, dict], None] | None = None,
                  skill_registry=None, skill_index: str = "",
-                 hook_runner=None):
+                 hook_runner=None, reconsider: Callable[[str], str | None] | None = None,
+                 advertised_tools: dict[str, Tool] | None = None):
         self.provider = provider
         self.tools = tools
         self.workspace = workspace
@@ -46,6 +48,8 @@ class AgentLoop:
         self.skill_registry = skill_registry
         self.skill_index = skill_index
         self.hook_runner = hook_runner
+        self.reconsider = reconsider
+        self.advertised_tools = advertised_tools
         self.session_id = uuid.uuid4().hex[:12]
         if skill_registry is not None and "use_skill" not in tools:
             from agent.skills.tool import use_skill_tool
@@ -62,8 +66,9 @@ class AgentLoop:
 
     @property
     def schemas(self) -> list[dict]:
-        """Derived from `self.tools` so a live tools-dict mutation is always reflected."""
-        return [t.schema for t in self.tools.values()]
+        """Keep the execution registry intact for permission checks on unsolicited calls."""
+        tools = self.tools if self.advertised_tools is None else self.advertised_tools
+        return [t.schema for t in tools.values()]
 
     def _notify(self, kind: str, data: dict) -> None:
         """Call on_event if set; a failing callback never affects the task."""
@@ -77,7 +82,9 @@ class AgentLoop:
     def _cancelled(self) -> bool:
         return self.cancel is not None and self.cancel.is_set()
 
-    def run_task(self, request: str) -> TaskResult:
+    def run_task(self, request: str, *, initial_read: ToolCall | None = None,
+                 check_command: str | None = None, needs_check: Callable[[], bool] | None = None,
+                 assess_batch: Callable[[list[tuple[ToolCall, ToolResult]]], tuple[bool, str] | None] | None = None) -> TaskResult:
         """Run one task to completion, a limit or an error, and return a TaskResult."""
         summary = self.changelog.project_summary()  # before begin_task, so it excludes this task
         self.changelog.begin_task(request)
@@ -89,12 +96,25 @@ class AgentLoop:
         outcome, final_text, steps = "step_limit", None, 0
         pending: list = []
         try:
+            if initial_read and not self._cancelled():
+                if self.tools[initial_read.name].category != "read":
+                    raise ValueError("Initial context requires a read tool.")
+                messages.append(self._assistant_message(Response("Gathering workspace context.", [initial_read])))
+                self._exchange(initial_read, messages)
+                if self.hook_runner is not None:
+                    for snippet in self.hook_runner.pending_snippets():
+                        self.context.inject_snippet(messages, snippet)
             for steps in range(1, self.max_steps + 1):
                 if self._cancelled():
                     outcome = "cancelled"
                     break
                 self._notify("step", {"n": steps})
-                messages = self.context.prepare(messages)
+                try:
+                    messages = self.context.prepare(messages)
+                except ProviderError as exc:
+                    self.emit("error", str(exc))
+                    outcome = "context_limit"
+                    break
                 if self.on_event is not None:
                     self._notify("context", {"tokens": estimate_tokens(messages),
                                              "budget": getattr(self.ctx.settings, "context_budget_tokens", None)})
@@ -108,15 +128,24 @@ class AgentLoop:
                                                self._hook_payload("on_error", error=str(exc)))
                     outcome = "provider_error"
                     break
+                if self._cancelled():
+                    outcome = "cancelled"
+                    break
                 self.context.note_usage(resp.usage_total_tokens)
                 self._notify("usage", {"total_tokens": resp.usage_total_tokens})
                 messages.append(self._assistant_message(resp))
+                if not resp.tool_calls and self.reconsider and steps < self.max_steps:
+                    feedback = self.reconsider(resp.text or "")
+                    if feedback:
+                        messages.append({"role": "user", "content": feedback})
+                        continue
                 if resp.text:
                     self.emit("assistant", resp.text)
                     self._notify("assistant", {"text": resp.text})
                 if not resp.tool_calls:
                     outcome, final_text = "done", resp.text
                     break
+                batch = []
                 pending = list(resp.tool_calls)
                 while pending:
                     call = pending[0]
@@ -126,13 +155,17 @@ class AgentLoop:
                             self.context.add_tool_result(messages, rest.id, "ERROR: cancelled")
                         pending = []
                         break
-                    result = self._execute(call)
+                    result = self._exchange(call, messages, check_command)
+                    if assess_batch:
+                        batch.append((call, result))
                     pending.pop(0)
-                    self.emit("result", "ok" if result.ok else result.content[:100])
-                    if self.on_event is not None:
-                        preview = secrets.scrub(result.content[:4000], secrets.secret_values(os.environ))
-                        self._notify("result", {"id": call.id, "ok": result.ok, "preview": preview})
-                    self.context.add_tool_result(messages, call.id, result.content)
+                # A harness check is a separate tool exchange. Keep the model's
+                # entire batch together and use the normal hooks and gate.
+                if check_command and needs_check and not self._cancelled() and needs_check():
+                    args = {"command": check_command, "reason": "Verify the latest edit with the requested check"}
+                    check = ToolCall(uuid.uuid4().hex, "run_shell", args, json.dumps(args))
+                    messages.append(self._assistant_message(Response(tool_calls=[check])))
+                    self._exchange(check, messages, check_command)
                 # Hook snippets are injected only after the full batch of tool
                 # results is contiguous: a user message between tool results
                 # breaks the assistant tool_use -> tool_result pairing required
@@ -142,6 +175,15 @@ class AgentLoop:
                         self.context.inject_snippet(messages, snippet)
                 if outcome == "cancelled":
                     break
+                if assess_batch and steps < self.max_steps and not self._cancelled():
+                    decision = assess_batch(batch)
+                    if decision:
+                        stop, message = decision
+                        self.emit("warning", message)
+                        if stop:
+                            outcome, final_text = "unresolved", message
+                            break
+                        messages.append({"role": "user", "content": message})
             else:
                 self.emit("error", f"stopped after {self.max_steps} steps")
         except KeyboardInterrupt:
@@ -193,6 +235,24 @@ class AgentLoop:
     def _hook_payload(self, event: str, **kw) -> dict:
         from agent.hooks.events import build_payload
         return build_payload(self.session_id, event, workspace=str(self.workspace.root), **kw)
+
+    def _exchange(self, call, messages, check_command=None):
+        result = self._execute(call)
+        output = result.content
+        if call.name == "run_shell":
+            output = secrets.scrub(output, secrets.secret_values(os.environ))
+            self.emit("result", output.partition("\n")[0][:100])
+        else:
+            self.emit("result", "ok" if result.ok else output[:100])
+        if self.on_event is not None:
+            preview = secrets.scrub(output[:4000], secrets.secret_values(os.environ))
+            data = {"id": call.id, "name": call.name, "ok": result.ok,
+                    "target": self._display_target(call.arguments), "preview": preview}
+            if check_command and call.name == "run_shell" and call.arguments.get("command") == check_command:
+                data["requested_check"] = True
+            self._notify("result", data)
+        self.context.add_tool_result(messages, call.id, output)
+        return result
 
     def _execute(self, call) -> ToolResult:
         tool = self.tools.get(call.name)

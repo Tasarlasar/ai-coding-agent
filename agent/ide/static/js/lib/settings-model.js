@@ -1,8 +1,6 @@
 // Pure settings schema and helpers (no DOM). The Settings editor renders this list.
-// kind: 'ui' = browser preference (localStorage), 'server' = agent config file, 'factory' = factory config.
-export const GROUPS = ['Editor', 'Workbench', 'Agent', 'Factory', 'Security'];
-export const ROLES = ['Analyst', 'Architect', 'Developer', 'Tester', 'Debugger', 'Writer', 'Reviewer'];
-export const STAGES = ['requirements', 'design', 'coding', 'testing', 'debugging', 'documentation'];
+// kind: 'ui' = browser preference (localStorage), 'server' = agent config file.
+export const GROUPS = ['Editor', 'Workbench', 'Agent', 'Security'];
 export const PERMISSION_CATEGORIES = ['read', 'write', 'edit', 'shell'];
 const MODES = ['allow', 'ask', 'deny'];
 const BOTH = ['global', 'workspace'];
@@ -19,32 +17,16 @@ export function buildSchema(categories = PERMISSION_CATEGORIES) {
     s('editor.minimap.enabled', 'Editor', 'boolean', true, BOTH, 'ui', 'Minimap', 'Controls whether the minimap is shown.'),
     s('editor.wordWrap', 'Editor', 'enum', 'off', BOTH, 'ui', 'Word Wrap', 'Controls how lines should wrap.', { enum: ['off', 'on'] }),
     s('workbench.colorTheme', 'Workbench', 'enum', 'dark', BOTH, 'ui', 'Color Theme', 'Specifies the color theme used in the workbench.', { enum: ['dark', 'light'], labels: { dark: 'Dark Modern', light: 'Light Modern' } }),
-    s('model', 'Agent', 'string', '', GLOBAL, 'server', 'Default Model', 'Model used by the agent chat when nothing else is chosen. Global only.', { placeholder: 'e.g. gpt-4o or openai/my-model' }),
+    s('model', 'Agent', 'string', '', GLOBAL, 'server', 'Default Model', 'Optional chat model in the picker. Local goals always use Qwen3 4B Instruct.', { placeholder: 'e.g. gpt-4o or openai/my-model' }),
     s('api_base', 'Agent', 'string', '', GLOBAL, 'server', 'API Base URL', 'OpenAI-compatible endpoint. Global only.', { placeholder: 'localhost:8000/v1' }),
     s('api_key', 'Agent', 'secret', '', GLOBAL, 'secret', 'API Key', 'Write-only. The stored value is never sent to the browser.'),
     s('max_steps', 'Agent', 'number', 25, BOTH, 'server', 'Max Steps', 'Maximum agent steps per task.', { min: 1, max: 200 }),
     s('shell_timeout_s', 'Agent', 'number', 60, BOTH, 'server', 'Shell Timeout', 'Seconds before a shell command is stopped.', { min: 1, max: 600 }),
-    s('output_limit_chars', 'Agent', 'number', 8000, BOTH, 'server', 'Output Limit', 'Maximum characters of tool output kept.', { min: 500, max: 100000 }),
-    s('context_budget_tokens', 'Agent', 'number', 60000, BOTH, 'server', 'Context Budget', 'Token budget for the conversation context.', { min: 2000, max: 2000000 }),
+    s('output_limit_chars', 'Agent', 'number', 8000, BOTH, 'server', 'Output Limit', 'Local goals cap each output stream at 1600 characters.', { min: 500, max: 100000 }),
+    s('context_budget_tokens', 'Agent', 'number', 60000, BOTH, 'server', 'Context Budget', 'Local goals cap this setting at 4096 tokens.', { min: 2000, max: 2000000 }),
   ];
   for (const c of categories) {
     out.push(s(`permissions.${c}`, 'Agent', 'enum', c === 'read' ? 'allow' : 'ask', BOTH, 'server', `Permission: ${c}`, `What happens when the agent wants to use the ${c} tools. ask opens a dialog, deny blocks the tool.`, { enum: MODES }));
-  }
-  out.push(
-    s('factory.concurrency', 'Factory', 'number', 3, BOTH, 'factory', 'Parallel Agents', 'How many agents may run at the same time (1-8).', { min: 1, max: 8 }),
-    s('factory.debug_max_rounds', 'Factory', 'number', 5, BOTH, 'factory', 'Debug Rounds', 'Maximum test and fix rounds in the debug loop (1-20, default 5).', { min: 1, max: 20 }),
-    s('factory.git_commits', 'Factory', 'boolean', false, GLOBAL, 'factory', 'Git Commits', 'Commit each finished task with git.'),
-  );
-  for (const st of STAGES) {
-    out.push(s(`factory.checkpoints.${st}`, 'Factory', 'boolean', ['requirements', 'design'].includes(st), BOTH, 'factory', `Checkpoint: ${st}`, `Pause for your approval after the ${st} stage.`, { section: 'checkpoints' }));
-  }
-  for (const r of ROLES) {
-    out.push(
-      s(`factory.roles.${r}.model`, 'Factory', 'string', '', GLOBAL, 'factory', `${r} Model`, `Model for the ${r} role. Empty uses the default model.`, { role: r, field: 'model' }),
-      s(`factory.roles.${r}.api_base`, 'Factory', 'string', '', GLOBAL, 'factory', `${r} API Base`, `Endpoint for the ${r} role. Empty uses the default endpoint.`, { role: r, field: 'api_base' }),
-      s(`factory.roles.${r}.api_key_env`, 'Factory', 'string', '', GLOBAL, 'factory', `${r} Key Env Var`, `Name of the environment variable that holds the ${r} role's key. The key itself is never stored here.`, { role: r, field: 'api_key_env', placeholder: 'ENV_VAR_NAME' }),
-      s(`factory.roles.${r}.max_steps`, 'Factory', 'number', null, BOTH, 'factory', `${r} Max Steps`, `Step limit for the ${r} role. Empty uses the default.`, { role: r, field: 'max_steps', min: 1, max: 200 }),
-    );
   }
   for (const [id, label] of SECURITY_ROWS) out.push(SEC(id, label));
   return out;
@@ -95,19 +77,12 @@ export function currentValue(entry, view, prefs = {}) {
   if (entry.kind === 'ui') return prefs[entry.key] === undefined ? entry.default : prefs[entry.key];
   if (!view) return entry.default;
   if (entry.kind === 'secret') return '';
-  if (entry.key.startsWith('factory.roles.')) {
-    const v = (view.roles || {})[entry.role];
-    return v && v[entry.field] != null ? v[entry.field] : (entry.field === 'max_steps' ? null : '');
-  }
-  if (entry.key.startsWith('factory.checkpoints.')) return Boolean(((view.factory || {}).checkpoints || {})[entry.key.split('.')[2]]);
-  if (entry.key.startsWith('factory.')) { const v = (view.factory || {})[entry.key.slice(8)]; return v === undefined ? entry.default : v; }
   const v = entry.key.startsWith('permissions.') ? dig(view.settings, entry.key) : (view.settings || {})[entry.key];
   return v === undefined || v === null ? entry.default : v;
 }
 
 export function isModified(entry, value) {
   if (entry.type === 'secret' || entry.type === 'readonly') return false;
-  if (entry.key.startsWith('factory.roles.')) return value !== '' && value !== null;
   return value !== entry.default;
 }
 
@@ -123,11 +98,6 @@ export function toRequest(entry, raw) {
     value = t === '' ? null : t;
   } else if (entry.type === 'enum' && !entry.enum.includes(raw)) return null;
   return { key: entry.key, value };
-}
-
-/** checkpoints are saved as one object: merge the toggled stage into the current map. */
-export function checkpointRequest(view, stage, on) {
-  return { key: 'factory.checkpoints', value: { ...((view.factory || {}).checkpoints || {}), [stage]: Boolean(on) } };
 }
 
 export function validationMessage(entry) {

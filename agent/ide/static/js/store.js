@@ -24,7 +24,7 @@ export const store = createStore({
   reviewMode: 'supervised', // shared by the chat selector and the factory start form
   settings: null,
   factory: {
-    runId: null, state: 'idle', stages: [], nodes: [], checkpoints: [], debug: { round: 0, max: 5 },
+    runId: null, state: 'idle', paused: false, answer: '',
     metrics: null, live: false, log: [], selected: null,
   },
 });

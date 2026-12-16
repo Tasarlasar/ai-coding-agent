@@ -12,13 +12,11 @@ test('filter: all words must match key, label or description', () => {
   assert.ok(m.filterSettings(schema, 'font size').some((e) => e.key === 'editor.fontSize'));
   assert.equal(m.filterSettings(schema, '').length, schema.length);
   assert.deepEqual(m.filterSettings(schema, 'zzzz-nothing'), []);
-  const dev = m.filterSettings(schema, 'developer model');
-  assert.ok(dev.every((e) => e.role === 'Developer' || /developer/i.test(e.description + e.key)));
-  assert.ok(dev.some((e) => e.key === 'factory.roles.Developer.model'));
+  assert.equal(schema.some(e => e.key.startsWith('factory.')), false);
 });
 test('grouping keeps the section order and drops empty groups', () => {
-  const g = m.groupSettings(m.filterSettings(schema, 'debug'));
-  assert.deepEqual(g.map((x) => x.group), ['Factory']);
+  const g = m.groupSettings(m.filterSettings(schema, 'max steps'));
+  assert.deepEqual(g.map((x) => x.group), ['Agent']);
   assert.deepEqual(m.groupSettings(schema).map((x) => x.group), m.GROUPS);
 });
 test('highlight runs mark every query word', () => {
@@ -28,11 +26,6 @@ test('highlight runs mark every query word', () => {
 });
 test('current values come from the right place', () => {
   assert.equal(m.currentValue(find('permissions.write'), view), 'deny');
-  assert.equal(m.currentValue(find('factory.concurrency'), view), 4);
-  assert.equal(m.currentValue(find('factory.checkpoints.design'), view), true);
-  assert.equal(m.currentValue(find('factory.checkpoints.coding'), view), false);
-  assert.equal(m.currentValue(find('factory.roles.Developer.model'), view), 'dev-m');
-  assert.equal(m.currentValue(find('factory.roles.Tester.model'), view), '');
   assert.equal(m.currentValue(find('editor.fontSize'), view, { 'editor.fontSize': 16 }), 16);
   assert.equal(m.currentValue(find('security.protected_dirs'), view), '.agent, .factory');
 });
@@ -43,23 +36,22 @@ test('the API key entry never has a value', () => {
   assert.equal(m.isModified(k, ''), false);
 });
 test('toRequest: empty clears, range and enum are validated', () => {
-  assert.deepEqual(m.toRequest(find('factory.roles.Developer.model'), '  '), { key: 'factory.roles.Developer.model', value: null });
-  assert.equal(m.toRequest(find('factory.roles.Developer.max_steps'), '').value, null);
-  assert.equal(m.toRequest(find('factory.debug_max_rounds'), '99'), null);
-  assert.equal(m.toRequest(find('factory.debug_max_rounds'), '7').value, 7);
+  assert.deepEqual(m.toRequest(find('model'), '  '), { key: 'model', value: null });
+  assert.equal(m.toRequest(find('max_steps'), '').value, null);
+  assert.equal(m.toRequest(find('max_steps'), '201'), null);
+  assert.equal(m.toRequest(find('max_steps'), '7').value, 7);
   assert.equal(m.toRequest(find('permissions.write'), 'maybe'), null);
   assert.equal(m.toRequest(find('max_steps'), 'abc'), null);
 });
 test('scopes: global-only entries are not workspace entries', () => {
   assert.deepEqual(find('model').scopes, ['global']);
-  assert.deepEqual(find('factory.roles.Developer.model').scopes, ['global']);
-  assert.ok(find('factory.roles.Developer.max_steps').scopes.includes('workspace'));
+  assert.deepEqual(find('model').scopes, ['global']);
+  assert.ok(find('max_steps').scopes.includes('workspace'));
   assert.ok(find('editor.fontSize').scopes.includes('workspace'));
 });
-test('modified, checkpoint merge and editor options', () => {
-  assert.equal(m.isModified(find('factory.concurrency'), 4), true);
-  assert.equal(m.isModified(find('factory.concurrency'), 3), false);
-  assert.deepEqual(m.checkpointRequest(view, 'coding', true).value, { design: true, coding: true });
+test('modified settings and editor options', () => {
+  assert.equal(m.isModified(find('max_steps'), 4), true);
+  assert.equal(m.isModified(find('max_steps'), 25), false);
   assert.deepEqual(m.editorOptions({ 'editor.fontSize': 99, 'editor.wordWrap': 'on', 'editor.minimap.enabled': false }), { fontSize: 13, minimap: { enabled: false }, wordWrap: 'on' });
   assert.deepEqual(m.mergePrefs({ a: 1, b: 1 }, { b: 2 }), { a: 1, b: 2 });
 });

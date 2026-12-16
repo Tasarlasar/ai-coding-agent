@@ -39,7 +39,7 @@ class IdeServer:
                  clock: Callable[[], float] | None = None,
                  chat_provider_factory: Callable | None = None) -> None:
         self.config = config
-        self.provider_factory = provider_factory  # factory runs: AgentCall -> Provider
+        self.provider_factory = provider_factory  # local goal runs: () -> Provider
         self.chat_provider_factory = chat_provider_factory  # chat: (settings, api_key) -> Provider
         self.port = 0
         self.auth = AuthState(config.token, config.session_secret, clock or time.monotonic)

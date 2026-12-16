@@ -1,9 +1,9 @@
 // Pure helpers for the Welcome page (no DOM).
 export const WALKTHROUGH = [
   { id: 'chat', title: 'Ask the agent', text: 'Describe a change in the chat. The agent reads, edits and runs code in your workspace, asking before risky steps.', command: 'focus.agent.chat', label: 'Open Agent Chat' },
-  { id: 'factory', title: 'Run the software factory', text: 'Give the factory a goal. Analyst, Architect, Developer, Tester, Debugger and Writer agents work through the SDLC with checkpoints.', command: 'view.show.run.and.factory', label: 'Open Factory' },
+  { id: 'factory', title: 'Start a local coding goal', text: 'Qwen3 chooses tools and can delegate focused work to a coder, reviewer or explorer.', command: 'view.show.run.and.factory', label: 'Open Factory' },
   { id: 'scm', title: 'Review with Source Control', text: 'See what changed, stage files, view diffs and commit from the Source Control view.', command: 'view.show.source.control', label: 'Open Source Control' },
-  { id: 'settings', title: 'Pick models and limits', text: 'Choose a model per role, set the debug round limit and decide which stages need your approval.', command: 'view.show.settings', label: 'Open Settings' },
+  { id: 'settings', title: 'Set permissions and limits', text: 'Set the shared call budget and choose which actions need your approval.', command: 'view.show.settings', label: 'Open Settings' },
 ];
 export const START = [
   { id: 'new', label: 'New File...', command: 'new.file' },

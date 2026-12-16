@@ -28,8 +28,7 @@ def test_core_does_not_import_cli_or_litellm(mod):
         assert not name.startswith(("agent.cli", "litellm", "agent.providers.litellm_provider")), name
 
 
-PURE_FACTORY = ["formats", "validator", "trace", "slicing", "scopes", "graph", "scheduler",
-                "retry", "metrics", "debug_loop", "testrun"]
+PURE_FACTORY = ["memory"]
 FORBIDDEN_PURE = ("threading", "subprocess", "aiohttp", "agent.ide")
 
 
